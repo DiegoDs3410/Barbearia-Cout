@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TURNOS_PADRAO } from '@/lib/config';
+import { DURACAO_SLOT_PADRAO_MIN, TURNOS_PADRAO } from '@/lib/config';
 import { GRADE_PADRAO } from '@/lib/padroes';
 import type { Agendamento, Bloqueio, ClienteFixo } from '@/types/models';
 import { calcularSlots, type DadosAgenda } from './schedule';
@@ -51,6 +51,16 @@ describe('calcularSlots', () => {
     expect(slots.map((s) => s.hora)).not.toContain('12:30');
     expect(slots.map((s) => s.hora)).toContain('13:00');
     expect(slots.every((s) => s.status === 'livre')).toBe(true);
+  });
+
+  it('grade padrão de 45 min: recomeça após o almoço e não ultrapassa o fechamento', () => {
+    const d = dados();
+    d.config.duracaoSlotMin = DURACAO_SLOT_PADRAO_MIN;
+    expect(DURACAO_SLOT_PADRAO_MIN).toBe(45);
+    expect(calcularSlots(SEXTA, d).map((s) => s.hora)).toEqual([
+      '08:00', '08:45', '09:30', '10:15', '11:00',
+      '13:00', '13:45', '14:30', '15:15', '16:00', '16:45', '17:30', '18:15', '19:00', '19:45',
+    ]);
   });
 
   it('dia fechado (domingo) não tem slots', () => {

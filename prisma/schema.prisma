@@ -64,7 +64,7 @@ model Configuracao {
   turnosPadrao          Json
   /// GradeSemanal — 7 dias (0 = domingo)
   grade                 Json
-  duracaoSlotMin        Int      @default(30)
+  duracaoSlotMin        Int      @default(45)
   antecedenciaMinimaMin Int      @default(60)
   atualizadoEm          DateTime @updatedAt @db.Timestamptz(3)
 }

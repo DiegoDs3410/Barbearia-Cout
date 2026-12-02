@@ -67,18 +67,18 @@ describe('preço de plano editável no admin', () => {
 describe('clientes fixos', () => {
   it('bloqueia o slot toda semana e "liberar nesta data" reabre só aquele dia', async () => {
     const data = proximoDiaUtil();
-    const fixo = await db.salvarClienteFixo({ nome: 'Caio', diaSemana: diaDaSemana(data), hora: '17:00', ativo: true });
-    expect((await getAvailableSlots(data)).find((s) => s.hora === '17:00')?.status).toBe('cliente_fixo');
-    expect((await getAvailableSlots(somarDias(data, 7))).find((s) => s.hora === '17:00')?.status).toBe('cliente_fixo');
+    const fixo = await db.salvarClienteFixo({ nome: 'Caio', diaSemana: diaDaSemana(data), hora: '17:30', ativo: true });
+    expect((await getAvailableSlots(data)).find((s) => s.hora === '17:30')?.status).toBe('cliente_fixo');
+    expect((await getAvailableSlots(somarDias(data, 7))).find((s) => s.hora === '17:30')?.status).toBe('cliente_fixo');
 
     const exc = await db.liberarFixoNaData(fixo.id, data);
     expect(await db.liberarFixoNaData(fixo.id, data)).toEqual(exc); // idempotente
-    expect((await getAvailableSlots(data)).find((s) => s.hora === '17:00')?.status).toBe('livre');
-    expect((await getAvailableSlots(somarDias(data, 7))).find((s) => s.hora === '17:00')?.status).toBe('cliente_fixo');
+    expect((await getAvailableSlots(data)).find((s) => s.hora === '17:30')?.status).toBe('livre');
+    expect((await getAvailableSlots(somarDias(data, 7))).find((s) => s.hora === '17:30')?.status).toBe('cliente_fixo');
 
     await expect(db.liberarFixoNaData(fixo.id, somarDias(data, 1))).rejects.toThrow(/dia da semana/);
     await expect(
-      db.salvarClienteFixo({ nome: 'Outro', diaSemana: diaDaSemana(data), hora: '17:00', ativo: true }),
+      db.salvarClienteFixo({ nome: 'Outro', diaSemana: diaDaSemana(data), hora: '17:30', ativo: true }),
     ).rejects.toThrow(/Já existe/);
 
     await db.removerClienteFixo(fixo.id);
@@ -106,19 +106,19 @@ describe('encaixe e linha do tempo do admin', () => {
     const data = proximoDiaUtil();
     const { assinatura } = await contratarPlano({ nome: 'Ana', whatsapp: '33988881111', planoId: 'OURO' });
     await db.aprovarAssinatura(assinatura.id);
-    await encaixar({ data, hora: '09:00', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO', 'BARBA'] }); // 60 min
-    await encaixar({ data, hora: '14:00', nome: 'Beto', whatsapp: '33977771111', servicos: ['CABELO'] });
-    await db.salvarClienteFixo({ nome: 'Caio', diaSemana: diaDaSemana(data), hora: '20:00', ativo: true });
+    await encaixar({ data, hora: '09:30', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO', 'BARBA'] }); // 90 min
+    await encaixar({ data, hora: '14:30', nome: 'Beto', whatsapp: '33977771111', servicos: ['CABELO'] });
+    await db.salvarClienteFixo({ nome: 'Caio', diaSemana: diaDaSemana(data), hora: '19:45', ativo: true });
     await db.salvarBloqueio({ data, tipo: 'TURNO', turno: 'MANHA' });
 
     const linha = await linhaDoTempoAdmin(data);
     const em = (h: string) => linha.find((i) => i.hora === h)?.status;
-    expect(em('09:00')).toBe('ASSINANTE'); // agendamento aparece mesmo com bloqueio posterior
-    expect(em('09:30')).toBe('CONTINUACAO');
-    expect(em('10:00')).toBe('BLOQUEADO');
-    expect(em('14:00')).toBe('AVULSO');
-    expect(em('20:00')).toBe('FIXO');
-    expect(em('15:00')).toBe('LIVRE');
+    expect(em('09:30')).toBe('ASSINANTE'); // agendamento aparece mesmo com bloqueio posterior
+    expect(em('10:15')).toBe('CONTINUACAO');
+    expect(em('11:00')).toBe('BLOQUEADO');
+    expect(em('14:30')).toBe('AVULSO');
+    expect(em('19:45')).toBe('FIXO');
+    expect(em('15:15')).toBe('LIVRE');
   });
 
   it('próxima ocorrência do fixo', () => {

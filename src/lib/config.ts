@@ -40,7 +40,7 @@ export const TURNOS_PADRAO: readonly Turno[] = [
 ];
 
 /** Duração padrão de cada slot, em minutos. */
-export const DURACAO_SLOT_PADRAO_MIN = 30;
+export const DURACAO_SLOT_PADRAO_MIN = 45;
 
 /** Antecedência mínima para agendar (minutos a partir de agora). */
 export const ANTECEDENCIA_MINIMA_PADRAO_MIN = 60;

@@ -43,9 +43,9 @@ export function configuracoesPadrao(): Configuracoes {
 
 /** Serviços avulsos iniciais (preços editáveis no /admin). */
 export const SERVICOS_PADRAO: readonly ServicoAvulso[] = [
-  { id: 'cabelo', nome: 'Cabelo', componentes: ['CABELO'], precoCentavos: 3500, duracaoMin: 30, ativo: true },
-  { id: 'barba', nome: 'Barba', componentes: ['BARBA'], precoCentavos: 3000, duracaoMin: 30, ativo: true },
+  { id: 'cabelo', nome: 'Cabelo', componentes: ['CABELO'], precoCentavos: 3500, duracaoMin: 45, ativo: true },
+  { id: 'barba', nome: 'Barba', componentes: ['BARBA'], precoCentavos: 3000, duracaoMin: 45, ativo: true },
   { id: 'sobrancelha', nome: 'Sobrancelha', componentes: ['SOBRANCELHA'], precoCentavos: 1500, duracaoMin: 15, ativo: true },
-  { id: 'cabelo-barba', nome: 'Cabelo + Barba', componentes: ['CABELO', 'BARBA'], precoCentavos: 6000, duracaoMin: 60, ativo: true },
-  { id: 'completo', nome: 'Completo', componentes: ['CABELO', 'BARBA', 'SOBRANCELHA'], precoCentavos: 7000, duracaoMin: 60, ativo: true },
+  { id: 'cabelo-barba', nome: 'Cabelo + Barba', componentes: ['CABELO', 'BARBA'], precoCentavos: 6000, duracaoMin: 90, ativo: true },
+  { id: 'completo', nome: 'Completo', componentes: ['CABELO', 'BARBA', 'SOBRANCELHA'], precoCentavos: 7000, duracaoMin: 90, ativo: true },
 ];

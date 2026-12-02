@@ -15,6 +15,16 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '../src/generated/prisma/client';
 import { configuracoesPadrao, SERVICOS_PADRAO } from '../src/lib/padroes';
 import { PLANOS } from '../src/lib/plans';
+import { DURACAO_SLOT_PADRAO_MIN } from '../src/lib/config';
+
+/** Padrões anteriores (grade de 30 min) — usados só para migrar sem sobrescrever edições. */
+const DURACAO_SLOT_ANTIGA_MIN = 30;
+const DURACAO_SERVICO_ANTIGA_MIN: Record<string, number> = {
+  cabelo: 30,
+  barba: 30,
+  'cabelo-barba': 60,
+  completo: 60,
+};
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('DATABASE_URL não definida (veja o arquivo .env).');
@@ -37,7 +47,17 @@ async function main() {
     });
     console.log('✔ Configuração padrão criada');
   } else {
-    console.log('• Configuração já existe — mantida');
+    // Migração 30 → 45 min: só altera se ainda estiver no padrão antigo
+    // (nunca sobrescreve um valor diferente escolhido pelo barbeiro).
+    const migrou = await prisma.configuracao.updateMany({
+      where: { id: 1, duracaoSlotMin: DURACAO_SLOT_ANTIGA_MIN },
+      data: { duracaoSlotMin: DURACAO_SLOT_PADRAO_MIN },
+    });
+    console.log(
+      migrou.count
+        ? `✔ Duração do slot migrada de ${DURACAO_SLOT_ANTIGA_MIN} para ${DURACAO_SLOT_PADRAO_MIN} min`
+        : '• Configuração já existe — mantida',
+    );
   }
 
   // 2) Planos oficiais
@@ -69,6 +89,18 @@ async function main() {
     skipDuplicates: true,
   });
   console.log(servicos.count ? `✔ ${servicos.count} serviço(s) criado(s)` : '• Serviços já existem — mantidos');
+
+  // 4) Migração das durações dos serviços para a grade de 45 min — só onde
+  //    a duração ainda é o padrão antigo (preços e demais campos intocados).
+  for (const s of SERVICOS_PADRAO) {
+    const antiga = DURACAO_SERVICO_ANTIGA_MIN[s.id];
+    if (antiga === undefined || antiga === s.duracaoMin) continue;
+    const r = await prisma.servico.updateMany({
+      where: { id: s.id, duracaoMinutos: antiga },
+      data: { duracaoMinutos: s.duracaoMin },
+    });
+    if (r.count) console.log(`✔ Duração de "${s.nome}" migrada de ${antiga} para ${s.duracaoMin} min`);
+  }
 }
 
 main()
