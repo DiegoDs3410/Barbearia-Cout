@@ -1,0 +1,387 @@
+/**
+ * Repositório PostgreSQL (Prisma) — SOMENTE SERVIDOR.
+ * Só traduz entre as linhas do banco e os modelos de domínio (src/types/models.ts).
+ */
+import 'server-only';
+import type {
+  Agendamento as AgendamentoDb,
+  Assinatura as AssinaturaDb,
+  BloqueioAgenda as BloqueioDb,
+  ClienteFixo as ClienteFixoDb,
+  Plano as PlanoDb,
+  Prisma,
+  Servico as ServicoDb,
+} from '@/generated/prisma/client';
+import type { Turno } from '@/lib/config';
+import { getPrisma } from '@/lib/prisma';
+import type {
+  Agendamento,
+  Assinatura,
+  Bloqueio,
+  ClienteFixo,
+  GradeSemanal,
+  Plano,
+  ServicoAvulso,
+} from '@/types/models';
+import type { NovaAssinatura, NovoAgendamento, NovoClienteFixo, Periodo, Repositorio } from './repositorio';
+
+/* --------------------------- conversões --------------------------- */
+
+/** "YYYY-MM-DD" → Date (coluna DATE, meia-noite UTC). */
+const paraDate = (data: string) => new Date(`${data}T00:00:00.000Z`);
+/** Date (coluna DATE) → "YYYY-MM-DD". */
+const deDate = (d: Date) => d.toISOString().slice(0, 10);
+const isoOuUndef = (d: Date | null) => (d ? d.toISOString() : undefined);
+const periodoWhere = (p?: Periodo) => (p ? { gte: paraDate(p.de), lte: paraDate(p.ate) } : undefined);
+
+function servicoDeDb(s: ServicoDb): ServicoAvulso {
+  return {
+    id: s.id,
+    nome: s.nome,
+    componentes: s.componentes,
+    precoCentavos: s.preco,
+    duracaoMin: s.duracaoMinutos,
+    ativo: s.ativo,
+  };
+}
+
+function planoDeDb(p: PlanoDb): Plano {
+  return {
+    id: p.slug,
+    nome: p.nome,
+    precoCentavos: p.preco,
+    servicos: p.servicosInclusos,
+    creditosPorCiclo: p.usosPorMes,
+    cor: p.cor,
+  };
+}
+
+function assinaturaDeDb(a: AssinaturaDb): Assinatura {
+  return {
+    id: a.id,
+    nome: a.nomeCliente,
+    whatsapp: a.whatsapp,
+    planoId: a.planoId,
+    valorCentavos: a.valor,
+    status: a.status,
+    criadoEm: a.criadoEm.toISOString(),
+    inicio: isoOuUndef(a.dataInicio),
+    fim: isoOuUndef(a.dataValidade),
+    creditosRestantes: a.creditosRestantes,
+  };
+}
+
+function assinaturaParaDb(a: Partial<NovaAssinatura>): Prisma.AssinaturaUncheckedUpdateInput {
+  const d: Prisma.AssinaturaUncheckedUpdateInput = {};
+  if (a.nome !== undefined) d.nomeCliente = a.nome;
+  if (a.whatsapp !== undefined) d.whatsapp = a.whatsapp;
+  if (a.planoId !== undefined) d.planoId = a.planoId;
+  if (a.valorCentavos !== undefined) d.valor = a.valorCentavos;
+  if (a.status !== undefined) d.status = a.status;
+  if (a.creditosRestantes !== undefined) d.creditosRestantes = a.creditosRestantes;
+  if ('inicio' in a) d.dataInicio = a.inicio ? new Date(a.inicio) : null;
+  if ('fim' in a) d.dataValidade = a.fim ? new Date(a.fim) : null;
+  return d;
+}
+
+function fixoDeDb(f: ClienteFixoDb): ClienteFixo {
+  return {
+    id: f.id,
+    nome: f.nome,
+    whatsapp: f.whatsapp ?? undefined,
+    assinaturaId: f.assinaturaId ?? undefined,
+    diaSemana: f.diaSemana,
+    hora: f.horario,
+    servicos: f.servicos,
+    ativo: f.ativo,
+    criadoEm: f.criadoEm.toISOString(),
+  };
+}
+
+function fixoParaDb(f: NovoClienteFixo) {
+  return {
+    nome: f.nome,
+    whatsapp: f.whatsapp ?? null,
+    assinaturaId: f.assinaturaId ?? null,
+    diaSemana: f.diaSemana,
+    horario: f.hora,
+    servicos: f.servicos ?? [],
+    ativo: f.ativo,
+  };
+}
+
+function bloqueioDeDb(b: BloqueioDb): Bloqueio {
+  return {
+    id: b.id,
+    data: deDate(b.data),
+    tipo: b.tipo,
+    turno: b.turno ?? undefined,
+    horarios: b.tipo === 'HORARIO' ? b.horarios : undefined,
+    motivo: b.motivo ?? undefined,
+    criadoEm: b.criadoEm.toISOString(),
+  };
+}
+
+function agendamentoDeDb(a: AgendamentoDb): Agendamento {
+  return {
+    id: a.id,
+    data: deDate(a.data),
+    hora: a.horario,
+    duracaoMin: a.duracaoMinutos,
+    nome: a.nomeCliente,
+    whatsapp: a.whatsapp,
+    servicos: a.servicos,
+    valorCentavos: a.valorCobrado,
+    assinaturaId: a.assinaturaId ?? undefined,
+    status: a.status,
+    creditoConsumido: a.creditoConsumido,
+    criadoEm: a.criadoEm.toISOString(),
+  };
+}
+
+function agendamentoParaDb(a: Partial<NovoAgendamento>): Prisma.AgendamentoUncheckedUpdateInput {
+  const d: Prisma.AgendamentoUncheckedUpdateInput = {};
+  if (a.data !== undefined) d.data = paraDate(a.data);
+  if (a.hora !== undefined) d.horario = a.hora;
+  if (a.duracaoMin !== undefined) d.duracaoMinutos = a.duracaoMin;
+  if (a.nome !== undefined) d.nomeCliente = a.nome;
+  if (a.whatsapp !== undefined) d.whatsapp = a.whatsapp;
+  if (a.servicos !== undefined) d.servicos = a.servicos;
+  if (a.valorCentavos !== undefined) d.valorCobrado = a.valorCentavos;
+  if ('assinaturaId' in a) d.assinaturaId = a.assinaturaId ?? null;
+  if (a.status !== undefined) d.status = a.status;
+  if (a.creditoConsumido !== undefined) d.creditoConsumido = a.creditoConsumido;
+  return d;
+}
+
+/* --------------------------- repositório --------------------------- */
+
+/** Transações interativas: folga para o "cold start" do Neon. */
+const OPCOES_TX = { maxWait: 10_000, timeout: 20_000 } as const;
+
+export function criarRepositorioPrisma(): Repositorio {
+  const db = getPrisma();
+
+  return {
+    async lerConfiguracoes() {
+      const c = await db.configuracao.findUnique({ where: { id: 1 } });
+      if (!c) return null;
+      return {
+        pixChave: c.chavePix,
+        whatsappOficial: c.whatsappOficial ?? undefined,
+        turnos: c.turnosPadrao as unknown as Turno[],
+        grade: c.grade as unknown as GradeSemanal,
+        duracaoSlotMin: c.duracaoSlotMin,
+        antecedenciaMinimaMin: c.antecedenciaMinimaMin,
+      };
+    },
+    async gravarConfiguracoes(c) {
+      const dados = {
+        chavePix: c.pixChave,
+        whatsappOficial: c.whatsappOficial ?? null,
+        turnosPadrao: c.turnos as unknown as Prisma.InputJsonValue,
+        grade: c.grade as unknown as Prisma.InputJsonValue,
+        duracaoSlotMin: c.duracaoSlotMin,
+        antecedenciaMinimaMin: c.antecedenciaMinimaMin,
+      };
+      await db.configuracao.upsert({ where: { id: 1 }, create: { id: 1, ...dados }, update: dados });
+    },
+
+    async listarServicos() {
+      return (await db.servico.findMany({ orderBy: [{ ordem: 'asc' }, { nome: 'asc' }] })).map(servicoDeDb);
+    },
+    async salvarServico(s) {
+      const dados = {
+        nome: s.nome,
+        componentes: s.componentes,
+        preco: s.precoCentavos,
+        duracaoMinutos: s.duracaoMin,
+        ativo: s.ativo,
+      };
+      return servicoDeDb(await db.servico.upsert({ where: { id: s.id }, create: { id: s.id, ...dados }, update: dados }));
+    },
+    async removerServico(id) {
+      await db.servico.delete({ where: { id } });
+    },
+
+    async listarPlanos() {
+      return (await db.plano.findMany({ orderBy: { ordem: 'asc' } })).map(planoDeDb);
+    },
+    async atualizarPrecoPlano(id, preco) {
+      await db.plano.update({ where: { slug: id }, data: { preco } });
+    },
+
+    async listarAssinaturas(filtro) {
+      const linhas = await db.assinatura.findMany({
+        where: {
+          whatsapp: filtro?.whatsapp,
+          status: filtro?.status ? { in: filtro.status } : undefined,
+        },
+        orderBy: { criadoEm: 'desc' },
+      });
+      return linhas.map(assinaturaDeDb);
+    },
+    async getAssinatura(id) {
+      const a = await db.assinatura.findUnique({ where: { id } });
+      return a ? assinaturaDeDb(a) : null;
+    },
+    async inserirAssinatura(dados) {
+      const a = await db.assinatura.create({
+        data: {
+          nomeCliente: dados.nome,
+          whatsapp: dados.whatsapp,
+          planoId: dados.planoId,
+          valor: dados.valorCentavos,
+          status: dados.status,
+          creditosRestantes: dados.creditosRestantes,
+          dataInicio: dados.inicio ? new Date(dados.inicio) : null,
+          dataValidade: dados.fim ? new Date(dados.fim) : null,
+        },
+      });
+      return assinaturaDeDb(a);
+    },
+    async atualizarAssinatura(id, parcial) {
+      return assinaturaDeDb(await db.assinatura.update({ where: { id }, data: assinaturaParaDb(parcial) }));
+    },
+    async removerAssinatura(id) {
+      await db.assinatura.delete({ where: { id } });
+    },
+    async expirarVencidas(agora) {
+      await db.assinatura.updateMany({
+        where: { status: 'ATIVA', dataValidade: { lte: agora } },
+        data: { status: 'EXPIRADA', creditosRestantes: 0 },
+      });
+    },
+
+    async listarClientesFixos() {
+      return (await db.clienteFixo.findMany({ orderBy: [{ diaSemana: 'asc' }, { horario: 'asc' }] })).map(fixoDeDb);
+    },
+    async getClienteFixo(id) {
+      const f = await db.clienteFixo.findUnique({ where: { id } });
+      return f ? fixoDeDb(f) : null;
+    },
+    async inserirClienteFixo(dados) {
+      return fixoDeDb(await db.clienteFixo.create({ data: fixoParaDb(dados) }));
+    },
+    async atualizarClienteFixo(id, dados) {
+      return fixoDeDb(await db.clienteFixo.update({ where: { id }, data: fixoParaDb(dados) }));
+    },
+    async removerClienteFixo(id) {
+      // As liberações pontuais caem junto (onDelete: Cascade).
+      await db.clienteFixo.delete({ where: { id } });
+    },
+    async listarExcecoesFixos(periodo) {
+      const linhas = await db.liberacaoPontual.findMany({ where: { data: periodoWhere(periodo) }, orderBy: { data: 'asc' } });
+      return linhas.map((e) => ({ id: e.id, clienteFixoId: e.clienteFixoId, data: deDate(e.data) }));
+    },
+    async inserirExcecaoFixo(clienteFixoId, data) {
+      const e = await db.liberacaoPontual.upsert({
+        where: { clienteFixoId_data: { clienteFixoId, data: paraDate(data) } },
+        create: { clienteFixoId, data: paraDate(data) },
+        update: {},
+      });
+      return { id: e.id, clienteFixoId: e.clienteFixoId, data: deDate(e.data) };
+    },
+    async removerExcecaoFixo(id) {
+      await db.liberacaoPontual.delete({ where: { id } });
+    },
+
+    async listarBloqueios(periodo) {
+      const linhas = await db.bloqueioAgenda.findMany({
+        where: { data: periodoWhere(periodo) },
+        orderBy: [{ data: 'asc' }, { criadoEm: 'asc' }],
+      });
+      return linhas.map(bloqueioDeDb);
+    },
+    async inserirBloqueio(dados) {
+      const b = await db.bloqueioAgenda.create({
+        data: {
+          data: paraDate(dados.data),
+          tipo: dados.tipo,
+          turno: dados.tipo === 'TURNO' ? (dados.turno ?? null) : null,
+          horarios: dados.tipo === 'HORARIO' ? (dados.horarios ?? []) : [],
+          motivo: dados.motivo ?? null,
+        },
+      });
+      return bloqueioDeDb(b);
+    },
+    async removerBloqueio(id) {
+      await db.bloqueioAgenda.delete({ where: { id } });
+    },
+
+    async listarAgendamentos(filtro) {
+      const linhas = await db.agendamento.findMany({
+        where: {
+          data: filtro?.data ? paraDate(filtro.data) : periodoWhere(filtro?.periodo),
+          whatsapp: filtro?.whatsapp,
+          status: filtro?.status ? { in: filtro.status } : undefined,
+        },
+        orderBy: [{ data: 'asc' }, { horario: 'asc' }],
+      });
+      return linhas.map(agendamentoDeDb);
+    },
+    async getAgendamento(id) {
+      const a = await db.agendamento.findUnique({ where: { id } });
+      return a ? agendamentoDeDb(a) : null;
+    },
+    async inserirAgendamentoComTrava(dados, validar) {
+      return db.$transaction(async (tx) => {
+        // Trava exclusiva por data (liberada no fim da transação): duas reservas
+        // simultâneas para o mesmo dia são serializadas.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agenda:${dados.data}`}))`;
+        const doDia = await tx.agendamento.findMany({ where: { data: paraDate(dados.data) } });
+        validar(doDia.map(agendamentoDeDb));
+        const novo = await tx.agendamento.create({
+          data: {
+            data: paraDate(dados.data),
+            horario: dados.hora,
+            duracaoMinutos: dados.duracaoMin,
+            nomeCliente: dados.nome,
+            whatsapp: dados.whatsapp,
+            servicos: dados.servicos,
+            valorCobrado: dados.valorCentavos,
+            assinaturaId: dados.assinaturaId ?? null,
+            status: dados.status,
+            creditoConsumido: dados.creditoConsumido,
+          },
+        });
+        return agendamentoDeDb(novo);
+      }, OPCOES_TX);
+    },
+    async atualizarAgendamentoSeStatus(id, statusEsperado, parcial) {
+      const r = await db.agendamento.updateMany({
+        where: { id, status: statusEsperado },
+        data: agendamentoParaDb(parcial) as Prisma.AgendamentoUncheckedUpdateManyInput,
+      });
+      if (r.count === 0) {
+        if (!(await db.agendamento.findUnique({ where: { id }, select: { id: true } }))) {
+          throw new Error('Agendamento não encontrado');
+        }
+        return null;
+      }
+      return agendamentoDeDb(await db.agendamento.findUniqueOrThrow({ where: { id } }));
+    },
+    async concluirComCredito(agendamentoId, assinaturaId, agora) {
+      class SemCredito extends Error {}
+      try {
+        return await db.$transaction(async (tx) => {
+          const ag = await tx.agendamento.updateMany({
+            where: { id: agendamentoId, status: 'AGENDADO' },
+            data: { status: 'CONCLUIDO', creditoConsumido: true },
+          });
+          if (ag.count === 0) return 'status_mudou' as const;
+          // UPDATE ... WHERE creditosRestantes > 0 — atômico, nunca fica negativo.
+          const cred = await tx.assinatura.updateMany({
+            where: { id: assinaturaId, status: 'ATIVA', creditosRestantes: { gt: 0 }, dataValidade: { gt: agora } },
+            data: { creditosRestantes: { decrement: 1 } },
+          });
+          if (cred.count === 0) throw new SemCredito(); // desfaz a conclusão
+          return 'concluido' as const;
+        }, OPCOES_TX);
+      } catch (e) {
+        if (e instanceof SemCredito) return 'sem_credito';
+        throw e;
+      }
+    },
+  };
+}

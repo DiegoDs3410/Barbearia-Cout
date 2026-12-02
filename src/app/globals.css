@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+/* Paleta Barbearia Cout (CLAUDE.md §3). Tailwind v4: tokens via @theme
+   → classes como bg-cout-black, text-cout-gold, border-plan-diamond. */
+@theme {
+  --color-cout-black: #0a0a0a;
+  --color-cout-graphite: #141414;
+  --color-cout-gold: #d4af37;
+  --color-cout-amber: #f59e0b;
+  --color-plan-bronze: #cd7f32;
+  --color-plan-silver: #c0c0c0;
+  --color-plan-gold: #d4af37;
+  --color-plan-diamond: #e0f2fe;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+/* Tema sempre escuro. */
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--color-cout-black);
+  color: var(--color-neutral-100);
+}
+
+body {
+  overflow-x: hidden;
+}
+
+/* Foco visível dourado. */
+:focus-visible {
+  outline: 2px solid var(--color-cout-gold);
+  outline-offset: 2px;
+}
+
+/* Evita zoom automático no iOS. */
+input,
+select,
+textarea {
+  font-size: max(16px, 1em);
+}

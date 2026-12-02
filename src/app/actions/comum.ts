@@ -1,0 +1,50 @@
+/**
+ * Utilitários das Server Actions (SOMENTE SERVIDOR): esquemas zod e
+ * conversão de exceções em Resultado — em produção o Next esconde a
+ * mensagem de erros lançados, então devolvemos o texto explicitamente.
+ */
+import { z } from 'zod';
+import { whatsappValido } from '@/lib/phone';
+import type { Resultado } from '@/types/models';
+
+export const zData = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida');
+export const zHora = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário inválido');
+export const zServicoBase = z.enum(['CABELO', 'BARBA', 'SOBRANCELHA']);
+export const zServicos = z.array(zServicoBase).min(1, 'Escolha ao menos um serviço').max(3);
+export const zPlanoId = z.enum(['BRONZE', 'PRATA', 'OURO', 'DIAMANTE']);
+export const zId = z.string().min(1).max(64);
+export const zNome = z.string().trim().min(2, 'Informe o nome').max(80, 'Nome muito longo');
+export const zWhatsapp = z
+  .string()
+  .max(30)
+  .refine((v) => whatsappValido(v), 'Informe um WhatsApp válido com DDD');
+
+export const zDadosAgendamento = z.object({
+  data: zData,
+  hora: zHora,
+  nome: zNome,
+  whatsapp: zWhatsapp,
+  servicos: zServicos,
+});
+
+/** Executa `fn` com o input validado e transforma qualquer erro em { ok: false }. */
+export async function executarAction<S extends z.ZodType, T>(
+  esquema: S,
+  entrada: unknown,
+  fn: (dados: z.infer<S>) => Promise<T>,
+): Promise<Resultado<T>> {
+  const parse = esquema.safeParse(entrada);
+  if (!parse.success) return { ok: false, erro: parse.error.issues[0]?.message ?? 'Dados inválidos' };
+  try {
+    return { ok: true, dados: await fn(parse.data) };
+  } catch (e) {
+    console.error('[action]', e);
+    return { ok: false, erro: mensagemDeErro(e) };
+  }
+}
+
+/** Erros de regra de negócio (new Error('…')) vão para o usuário; erros de infraestrutura não. */
+function mensagemDeErro(e: unknown): string {
+  if (e instanceof Error && e.constructor === Error && e.message) return e.message;
+  return 'Não foi possível concluir agora. Tente novamente em instantes.';
+}
