@@ -1,14 +1,14 @@
 'use client';
 
-import { CalendarClock, Crown, LogOut, Repeat, ShieldBan } from 'lucide-react';
+import { CalendarClock, Crown, LogOut, Repeat, Settings, ShieldBan } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { contarPendentesAction } from '@/app/actions/admin';
 import { sairAdmin } from '@/app/admin/actions';
 import { Logo } from '@/components/ui/Logo';
 import { useMounted } from '@/components/ui/useMounted';
-import { BARBEARIA } from '@/lib/config';
 import { AbaAgenda } from './AbaAgenda';
+import { AbaAjustes } from './AbaAjustes';
 import { AbaFixos } from './AbaFixos';
 import { AbaHorarios } from './AbaHorarios';
 import { AbaPlanos } from './AbaPlanos';
@@ -19,15 +19,16 @@ const ABAS = [
   { id: 'horarios', nome: 'Horários', Icone: ShieldBan },
   { id: 'fixos', nome: 'Fixos', Icone: Repeat },
   { id: 'planos', nome: 'Planos', Icone: Crown },
+  { id: 'ajustes', nome: 'Ajustes', Icone: Settings },
 ] as const;
 type AbaId = (typeof ABAS)[number]['id'];
 
 const CHAVE_ABA = 'cout:admin-aba';
 
-export function AdminPainel() {
+export function AdminPainel({ nome }: { nome: string }) {
   // A aba salva fica no localStorage: só renderiza o painel após hidratar.
   const mounted = useMounted();
-  return <PainelProvider>{mounted ? <Conteudo /> : <Carregando />}</PainelProvider>;
+  return <PainelProvider>{mounted ? <Conteudo nome={nome} /> : <Carregando />}</PainelProvider>;
 }
 
 function abaSalva(): AbaId {
@@ -49,7 +50,7 @@ function Carregando() {
   );
 }
 
-function Conteudo() {
+function Conteudo({ nome }: { nome: string }) {
   // Lembra a última aba aberta (conveniência local).
   const [aba, setAba] = useState<AbaId>(abaSalva);
 
@@ -63,19 +64,21 @@ function Conteudo() {
     }
   }
 
-  // Badge de pendências na aba Planos (relê a cada mutação e ao trocar de aba).
+  // Badges de pendências: Pix de agendamentos (Agenda) e de planos (Planos).
+  // Relê a cada mutação e ao trocar de aba.
   const pendentesQ = useDadosAdmin(`pendentes|${aba}`, contarPendentesAction);
-  const pendentes = pendentesQ.estado === 'ok' ? pendentesQ.dados : 0;
+  const badges: Partial<Record<AbaId, number>> =
+    pendentesQ.estado === 'ok' ? { agenda: pendentesQ.dados.pagamentos, planos: pendentesQ.dados.assinaturas } : {};
 
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-30 border-b border-white/5 bg-cout-black/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-3xl items-center gap-3 px-4">
-          <Link href="/" className="flex min-h-11 items-center gap-2" aria-label="Ver o site">
+          <Link href="/" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2" aria-label="Ver o site">
             <Logo size={34} />
           </Link>
           <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate font-bold text-cout-gold">{BARBEARIA.nome}</p>
+            <p className="truncate font-bold text-cout-gold">{nome}</p>
             <p className="text-xs text-neutral-400">Painel do barbeiro</p>
           </div>
           <form action={sairAdmin}>
@@ -96,8 +99,10 @@ function Conteudo() {
           <AbaHorarios />
         ) : aba === 'fixos' ? (
           <AbaFixos />
-        ) : (
+        ) : aba === 'planos' ? (
           <AbaPlanos />
+        ) : (
+          <AbaAjustes />
         )}
       </main>
 
@@ -105,26 +110,27 @@ function Conteudo() {
         aria-label="Abas do painel"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-cout-graphite/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
       >
-        <div className="mx-auto grid max-w-3xl grid-cols-4">
-          {ABAS.map(({ id, nome, Icone }) => {
+        <div className="mx-auto grid max-w-3xl grid-cols-5">
+          {ABAS.map(({ id, nome: rotulo, Icone }) => {
             const ativo = aba === id;
+            const pendentes = badges[id] ?? 0;
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => trocar(id)}
                 aria-current={ativo ? 'page' : undefined}
-                className={`relative flex h-16 flex-col items-center justify-center gap-1 text-xs font-medium transition ${
+                className={`relative flex h-16 min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[11px] font-medium transition min-[380px]:text-xs ${
                   ativo ? 'text-cout-gold' : 'text-neutral-400 hover:text-neutral-200'
                 }`}
               >
-                {ativo && <span className="absolute inset-x-6 top-0 h-0.5 rounded-full bg-cout-gold" aria-hidden />}
-                <Icone className="size-6" aria-hidden />
-                {nome}
-                {id === 'planos' && pendentes > 0 && (
+                {ativo && <span className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-cout-gold" aria-hidden />}
+                <Icone className="size-6 shrink-0" aria-hidden />
+                <span className="max-w-full truncate">{rotulo}</span>
+                {pendentes > 0 && (
                   <span
-                    className="absolute top-2 left-1/2 ml-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-cout-amber px-1 text-[11px] font-bold text-black"
-                    aria-label={`${pendentes} pendentes`}
+                    className="absolute top-1.5 left-1/2 ml-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-cout-amber px-1 text-[11px] font-bold text-black"
+                    aria-label={`${pendentes} aguardando pagamento`}
                   >
                     {pendentes}
                   </span>

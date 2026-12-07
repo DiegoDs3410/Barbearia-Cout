@@ -12,21 +12,27 @@ import {
   contratarPlano,
   cotarAgendamento,
   disponibilidadePublica,
-  slotsDoAtendimento,
+  duracaoReservada,
   type DiaDisponivel,
   type InfoAssinante,
+  type ReservaAgendamento,
 } from '@/services/agenda';
 import * as db from '@/services/storage';
-import type { Agendamento, Plano, PlanoId, Resultado, ServicoAvulso } from '@/types/models';
+import type { Plano, PlanoId, Resultado, ServicoAvulso } from '@/types/models';
 import type { ResultadoPreco } from '@/utils/pricing';
-import { executarAction, zDadosAgendamento, zNome, zPlanoId, zServicos, zWhatsapp } from './comum';
+import { executarAction, zDadosAgendamento, zData, zNome, zPlanoId, zServicos, zWhatsapp } from './comum';
 
 export interface DadosPublicos {
+  /** Nome da barbearia (editável no /admin). */
+  nome: string;
+  /** Apenas os ativos. */
   planos: Plano[];
   /** Apenas os ativos. */
   servicos: ServicoAvulso[];
   turnos: Turno[];
   duracaoSlotMin: number;
+  /** Minutos que um avulso segura o horário aguardando o Pix. */
+  reservaPagamentoMin: number;
   /** Dígitos com DDI. */
   whatsappOficial: string;
 }
@@ -34,17 +40,20 @@ export interface DadosPublicos {
 /** Catálogo público: planos, serviços, turnos e WhatsApp oficial. */
 export async function carregarDadosPublicos(): Promise<Resultado<DadosPublicos>> {
   return executarAction(z.undefined(), undefined, async () => {
-    const [planos, servicos, config, whatsappOficial] = await Promise.all([
-      db.listarPlanos(),
+    const [planos, servicos, config, whatsappOficial, nome] = await Promise.all([
+      db.listarPlanosAtivos(),
       db.listarServicos(),
       db.getConfiguracoes(),
       db.getWhatsappOficial(),
+      db.getNomeBarbearia(),
     ]);
     return {
+      nome,
       planos,
       servicos: servicos.filter((s) => s.ativo),
       turnos: config.turnos,
       duracaoSlotMin: config.duracaoSlotMin,
+      reservaPagamentoMin: config.reservaPagamentoMin,
       whatsappOficial,
     };
   });
@@ -60,16 +69,27 @@ export interface Cotacao {
   duracaoMin: number;
 }
 
-/** Preço (com reconhecimento de assinante) e duração reservada para os serviços. */
-export async function cotarAction(entrada: { whatsapp: string; servicos: string[] }): Promise<Resultado<Cotacao>> {
-  return executarAction(z.object({ whatsapp: zWhatsapp, servicos: zServicos }), entrada, async ({ whatsapp, servicos }) => {
-    const [preco, qtdSlots, config] = await Promise.all([
-      cotarAgendamento(whatsapp, servicos),
-      slotsDoAtendimento(servicos),
-      db.getConfiguracoes(),
-    ]);
-    return { preco, duracaoMin: qtdSlots * config.duracaoSlotMin };
-  });
+/**
+ * Preço (com reconhecimento de assinante) e duração reservada para os serviços.
+ * Com `data`, aplica a trava semanal do plano.
+ */
+export async function cotarAction(entrada: {
+  whatsapp: string;
+  servicos: string[];
+  data?: string;
+}): Promise<Resultado<Cotacao>> {
+  return executarAction(
+    z.object({ whatsapp: zWhatsapp, servicos: zServicos, data: zData.optional() }),
+    entrada,
+    async ({ whatsapp, servicos, data }) => {
+      await db.validarServicosAtivos(servicos);
+      const [preco, duracaoMin] = await Promise.all([
+        cotarAgendamento(whatsapp, servicos, data),
+        duracaoReservada(servicos),
+      ]);
+      return { preco, duracaoMin };
+    },
+  );
 }
 
 /** Horários livres dos próximos dias para os serviços escolhidos (sem expor nomes/ids). */
@@ -81,8 +101,11 @@ export async function disponibilidadeAction(entrada: { servicos: string[]; dias:
   );
 }
 
-/** Cria o agendamento (revalida disponibilidade e preço no servidor). */
-export async function agendarAction(entrada: unknown): Promise<Resultado<Agendamento>> {
+/**
+ * Cria o agendamento (revalida disponibilidade, preço e limite semanal no
+ * servidor). Avulso volta com o Pix e fica aguardando a confirmação do barbeiro.
+ */
+export async function agendarAction(entrada: unknown): Promise<Resultado<ReservaAgendamento>> {
   return executarAction(zDadosAgendamento, entrada, (dados) => agendar(dados));
 }
 

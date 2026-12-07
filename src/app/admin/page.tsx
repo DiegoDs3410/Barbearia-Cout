@@ -2,13 +2,12 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { AdminPainel } from '@/components/admin/AdminPainel';
-import { BARBEARIA } from '@/lib/config';
 import { adminAutenticado } from '@/lib/auth';
+import { nomeBarbeariaCache } from '@/services/marca';
 
-export const metadata: Metadata = {
-  title: `Painel — ${BARBEARIA.nome}`,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: `Painel — ${await nomeBarbeariaCache()}`, robots: { index: false, follow: false } };
+}
 
 export default function AdminPage() {
   // Cache Components: a leitura do cookie de sessão fica atrás de <Suspense>.
@@ -21,7 +20,7 @@ export default function AdminPage() {
 
 async function PainelProtegido() {
   if (!(await adminAutenticado())) redirect('/admin/login');
-  return <AdminPainel />;
+  return <AdminPainel nome={await nomeBarbeariaCache()} />;
 }
 
 function Carregando() {

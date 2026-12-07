@@ -11,10 +11,11 @@
  */
 import 'server-only';
 import { BARBEARIA, CICLO_PLANO_DIAS, DURACAO_SLOT_PADRAO_MIN } from '@/lib/config';
-import { diaDaSemana } from '@/lib/datetime';
+import { diaDaSemana, horaParaMinutos } from '@/lib/datetime';
 import { configuracoesPadrao } from '@/lib/padroes';
 import { normalizarWhatsapp } from '@/lib/phone';
-import { getPlano, PLANOS } from '@/lib/plans';
+import { gerarCodigo, gerarSlug, PLANOS, REGEX_CODIGO, servicosIndividuais } from '@/lib/plans';
+import { sanitizarTexto } from '@/utils/pix';
 import type {
   Agendamento,
   Assinatura,
@@ -22,11 +23,20 @@ import type {
   ClienteFixo,
   Configuracoes,
   FixoExcecao,
+  GradeSemanal,
+  HorarioExtra,
   Plano,
   PlanoId,
   ServicoAvulso,
 } from '@/types/models';
-import { getRepositorio, type FiltroAgendamentos, type NovoAgendamento, type Periodo } from './repositorio';
+import {
+  getRepositorio,
+  type ContextoTrava,
+  type FiltroAgendamentos,
+  type NovoAgendamento,
+  type OpcoesTrava,
+  type Periodo,
+} from './repositorio';
 
 export type * from '@/types/models';
 export { configuracoesPadrao, GRADE_PADRAO, SERVICOS_PADRAO } from '@/lib/padroes';
@@ -47,9 +57,56 @@ export async function getConfiguracoes(): Promise<Configuracoes> {
 export async function salvarConfiguracoes(parcial: Partial<Configuracoes>): Promise<Configuracoes> {
   const nova = { ...(await getConfiguracoes()), ...parcial };
   if (!nova.pixChave?.trim()) throw new Error('Informe a chave Pix');
-  if (!(nova.duracaoSlotMin > 0)) throw new Error('Duração do slot inválida');
+  if (!Number.isInteger(nova.duracaoSlotMin) || nova.duracaoSlotMin < 10 || nova.duracaoSlotMin > 240) {
+    throw new Error('Intervalo da grade deve ficar entre 10 e 240 minutos');
+  }
+  if (!Number.isInteger(nova.reservaPagamentoMin) || nova.reservaPagamentoMin < 5 || nova.reservaPagamentoMin > 1440) {
+    throw new Error('Prazo para pagar o Pix deve ficar entre 5 e 1440 minutos');
+  }
+  if (!Number.isInteger(nova.antecedenciaMinimaMin) || nova.antecedenciaMinimaMin < 0 || nova.antecedenciaMinimaMin > 10080) {
+    throw new Error('Antecedência mínima inválida');
+  }
+  if (nova.nomeBarbearia !== undefined && nova.nomeBarbearia.trim().length > 60) {
+    throw new Error('Nome da barbearia muito longo (máx. 60)');
+  }
+  validarGrade(nova.grade);
+  for (const t of nova.turnos) {
+    if (horaParaMinutos(t.inicio) >= horaParaMinutos(t.fim)) throw new Error(`Turno ${t.nome}: início deve ser antes do fim`);
+  }
   await (await repo()).gravarConfiguracoes(nova);
   return nova;
+}
+
+const NOMES_DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
+/** Abertura < fechamento e almoço (se houver) dentro do expediente. */
+export function validarGrade(grade: GradeSemanal): void {
+  if (!Array.isArray(grade) || grade.length !== 7) throw new Error('Grade semanal inválida');
+  grade.forEach((d, i) => {
+    if (!d.aberto) return;
+    const ab = horaParaMinutos(d.abertura);
+    const fe = horaParaMinutos(d.fechamento);
+    if (!(ab < fe)) throw new Error(`${NOMES_DIAS[i]}: a abertura deve ser antes do fechamento`);
+    if (!!d.intervaloInicio !== !!d.intervaloFim) throw new Error(`${NOMES_DIAS[i]}: informe início e fim do almoço`);
+    if (d.intervaloInicio && d.intervaloFim) {
+      const ii = horaParaMinutos(d.intervaloInicio);
+      const fi = horaParaMinutos(d.intervaloFim);
+      if (!(ii < fi) || ii < ab || fi > fe) {
+        throw new Error(`${NOMES_DIAS[i]}: o almoço deve ficar dentro do expediente`);
+      }
+    }
+  });
+}
+
+/** Nome da barbearia efetivo: o salvo no admin tem prioridade. */
+export async function getNomeBarbearia(): Promise<string> {
+  return (await getConfiguracoes()).nomeBarbearia?.trim() || BARBEARIA.nome;
+}
+
+/** Nome do recebedor no Pix (sem acentos, ≤ 25), derivado do nome salvo. */
+export async function getNomeRecebedorPix(): Promise<string> {
+  const nome = (await getConfiguracoes()).nomeBarbearia?.trim();
+  return (nome && sanitizarTexto(nome, 25)) || BARBEARIA.pixNomeRecebedor;
 }
 
 /** Chave Pix efetiva: a salva no admin tem prioridade sobre o padrão. */
@@ -82,7 +139,90 @@ export async function salvarServico(servico: ServicoAvulso): Promise<ServicoAvul
   if (!Number.isInteger(servico.precoCentavos) || servico.precoCentavos < 0) {
     throw new Error('Preço deve ser um inteiro em centavos ≥ 0');
   }
-  return (await repo()).salvarServico(servico);
+  if (!Number.isInteger(servico.duracaoMin) || servico.duracaoMin < 5 || servico.duracaoMin > 480) {
+    throw new Error('Duração deve ficar entre 5 e 480 minutos');
+  }
+  if (servico.nome.trim().length < 2) throw new Error('Informe o nome do serviço');
+  if (servico.componentes.length === 0 || !servico.componentes.every((c) => REGEX_CODIGO.test(c))) {
+    throw new Error('Serviço sem código válido');
+  }
+  return (await repo()).salvarServico({ ...servico, nome: servico.nome.trim() });
+}
+
+export interface DadosServicoAdmin {
+  /** Ausente = novo serviço. */
+  id?: string;
+  nome: string;
+  descricao?: string;
+  precoCentavos: number;
+  duracaoMin: number;
+  ativo: boolean;
+  /** Só para combos (2+ códigos de serviços individuais). Vazio = individual. */
+  combo?: string[];
+}
+
+/**
+ * Cria/edita um serviço pelo /admin. Individual novo ganha um código gerado do
+ * nome (estável: renomear depois não muda o código, preservando o histórico).
+ */
+export async function salvarServicoAdmin(dados: DadosServicoAdmin): Promise<ServicoAvulso> {
+  const catalogo = await listarServicos();
+  const individuais = servicosIndividuais(catalogo);
+  const nome = dados.nome.trim();
+  const base = {
+    nome,
+    descricao: dados.descricao?.trim() || undefined,
+    precoCentavos: dados.precoCentavos,
+    duracaoMin: dados.duracaoMin,
+    ativo: dados.ativo,
+  };
+
+  if (dados.id) {
+    const atual = catalogo.find((s) => s.id === dados.id);
+    if (!atual) throw new Error('Serviço não encontrado');
+    let componentes = atual.componentes;
+    if (atual.componentes.length > 1 && dados.combo?.length) componentes = validarCombo(dados.combo, individuais, catalogo, atual.id);
+    return salvarServico({ ...atual, ...base, componentes });
+  }
+
+  let componentes: string[];
+  if (dados.combo && dados.combo.length > 0) {
+    componentes = validarCombo(dados.combo, individuais, catalogo);
+  } else {
+    const codigo = gerarCodigo(nome);
+    if (!REGEX_CODIGO.test(codigo)) throw new Error('Use um nome com letras ou números');
+    if (individuais.some((s) => s.componentes[0] === codigo)) throw new Error(`Já existe um serviço "${nome}"`);
+    componentes = [codigo];
+  }
+  return salvarServico({ id: idUnico(gerarSlug(nome) || 'servico', catalogo.map((s) => s.id)), ...base, componentes });
+}
+
+function validarCombo(codigos: string[], individuais: ServicoAvulso[], catalogo: ServicoAvulso[], proprioId?: string): string[] {
+  const unicos = [...new Set(codigos)];
+  if (unicos.length < 2) throw new Error('Um combo precisa de pelo menos 2 serviços');
+  if (!unicos.every((c) => individuais.some((s) => s.componentes[0] === c))) throw new Error('Combo com serviço desconhecido');
+  const mesmo = catalogo.find(
+    (s) => s.id !== proprioId && s.componentes.length === unicos.length && unicos.every((c) => s.componentes.includes(c)),
+  );
+  if (mesmo) throw new Error(`Já existe o combo "${mesmo.nome}" com esses serviços`);
+  return unicos;
+}
+
+function idUnico(base: string, usados: string[]): string {
+  if (!usados.includes(base)) return base;
+  for (let n = 2; ; n++) if (!usados.includes(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+/** Serviços base ativos que o cliente pode escolher (individuais). */
+export async function codigosServicosAtivos(): Promise<string[]> {
+  return servicosIndividuais((await listarServicos()).filter((s) => s.ativo)).map((s) => s.componentes[0]);
+}
+
+/** Recusa serviço desconhecido ou desativado (validação no servidor). */
+export async function validarServicosAtivos(servicos: string[]): Promise<void> {
+  const ativos = await codigosServicosAtivos();
+  const invalido = servicos.find((s) => !ativos.includes(s));
+  if (invalido) throw new Error('Um dos serviços escolhidos não está disponível no momento');
 }
 
 export async function atualizarPrecoServico(id: string, precoCentavos: number): Promise<ServicoAvulso> {
@@ -95,26 +235,81 @@ export async function atualizarPrecoServico(id: string, precoCentavos: number): 
 /* Planos (tabela Plano; lib/plans.ts é o fallback e a fonte do seed)   */
 /* ------------------------------------------------------------------ */
 
-/** Planos com os preços efetivos (editáveis no /admin). */
+/** Todos os planos (ativos e inativos) na ordem do banco. Banco vazio → planos oficiais. */
 export async function listarPlanos(): Promise<Plano[]> {
   const doBanco = await (await repo()).listarPlanos();
-  return PLANOS.map((p) => doBanco.find((b) => b.id === p.id) ?? { ...p });
+  return doBanco.length ? doBanco : PLANOS.map((p) => ({ ...p }));
+}
+
+/** Planos que aparecem no site e aceitam novas assinaturas. */
+export async function listarPlanosAtivos(): Promise<Plano[]> {
+  return (await listarPlanos()).filter((p) => p.ativo);
 }
 
 export async function getPlanoEfetivo(id: PlanoId): Promise<Plano> {
-  getPlano(id); // valida o id
-  return (await listarPlanos()).find((p) => p.id === id)!;
+  const plano = (await listarPlanos()).find((p) => p.id === id);
+  if (!plano) throw new Error('Plano não encontrado');
+  return plano;
 }
 
 export async function salvarPrecoPlano(id: PlanoId, precoCentavos: number): Promise<void> {
   if (!Number.isInteger(precoCentavos) || precoCentavos <= 0) {
     throw new Error('Preço do plano deve ser um inteiro em centavos > 0');
   }
-  getPlano(id);
+  await getPlanoEfetivo(id);
   await (await repo()).atualizarPrecoPlano(id, precoCentavos);
 }
 
-export { getPlano };
+export interface DadosPlanoAdmin {
+  /** Ausente = novo plano. */
+  id?: PlanoId;
+  nome: string;
+  descricao?: string;
+  precoCentavos: number;
+  creditosPorCiclo: number;
+  servicos: string[];
+  cor: string;
+  ativo: boolean;
+}
+
+/**
+ * Cria/edita um plano. Mudanças de créditos valem a partir do próximo ciclo
+ * (aprovação/renovação); assinaturas em andamento mantêm o saldo atual.
+ */
+export async function salvarPlano(dados: DadosPlanoAdmin): Promise<Plano> {
+  const nome = dados.nome.trim();
+  if (nome.length < 2 || nome.length > 40) throw new Error('Nome do plano deve ter de 2 a 40 caracteres');
+  if (!Number.isInteger(dados.precoCentavos) || dados.precoCentavos <= 0) throw new Error('Preço do plano inválido');
+  if (!Number.isInteger(dados.creditosPorCiclo) || dados.creditosPorCiclo < 1 || dados.creditosPorCiclo > 60) {
+    throw new Error('Créditos por ciclo devem ficar entre 1 e 60');
+  }
+  if (!/^#[0-9a-fA-F]{6}$/.test(dados.cor)) throw new Error('Cor inválida');
+  const servicos = [...new Set(dados.servicos)];
+  const individuais = servicosIndividuais(await listarServicos()).map((s) => s.componentes[0]);
+  if (servicos.length === 0) throw new Error('Escolha ao menos um serviço incluso');
+  if (!servicos.every((s) => individuais.includes(s))) throw new Error('Serviço incluso desconhecido');
+
+  const planos = await listarPlanos();
+  let id = dados.id;
+  if (id) {
+    if (!planos.some((p) => p.id === id)) throw new Error('Plano não encontrado');
+  } else {
+    const base = gerarCodigo(nome);
+    if (!REGEX_CODIGO.test(base)) throw new Error('Use um nome com letras ou números');
+    id = base;
+    for (let n = 2; planos.some((p) => p.id === id); n++) id = `${base.slice(0, 27)}_${n}`;
+  }
+  return (await repo()).salvarPlano({
+    id,
+    nome,
+    descricao: dados.descricao?.trim() || undefined,
+    precoCentavos: dados.precoCentavos,
+    creditosPorCiclo: dados.creditosPorCiclo,
+    servicos,
+    cor: dados.cor.toUpperCase(),
+    ativo: dados.ativo,
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* Assinaturas                                                         */
@@ -157,6 +352,7 @@ export async function getAssinaturaAtivaPorWhatsapp(
 /** Cria a assinatura como PENDENTE (aguardando comprovante Pix). */
 export async function criarAssinatura(dados: { nome: string; whatsapp: string; planoId: PlanoId }): Promise<Assinatura> {
   const plano = await getPlanoEfetivo(dados.planoId);
+  if (!plano.ativo) throw new Error('Este plano não está disponível no momento');
   return (await repo()).inserirAssinatura({
     nome: dados.nome.trim(),
     whatsapp: normalizarWhatsapp(dados.whatsapp),
@@ -214,6 +410,14 @@ export async function recusarAssinatura(id: string): Promise<Assinatura> {
 export async function cancelarAssinatura(id: string): Promise<Assinatura> {
   await exigirAssinatura(id);
   return (await repo()).atualizarAssinatura(id, { status: 'CANCELADA', creditosRestantes: 0 });
+}
+
+/** Ajuste manual do saldo de créditos (só assinatura ATIVA). */
+export async function ajustarCreditos(id: string, saldo: number): Promise<Assinatura> {
+  if (!Number.isInteger(saldo) || saldo < 0 || saldo > 99) throw new Error('Saldo deve ficar entre 0 e 99');
+  const a = await exigirAssinatura(id);
+  if (a.status !== 'ATIVA') throw new Error('Só é possível ajustar créditos de assinaturas ativas');
+  return (await repo()).atualizarAssinatura(id, { creditosRestantes: saldo });
 }
 
 /* ------------------------------------------------------------------ */
@@ -304,6 +508,25 @@ export async function removerBloqueio(id: string): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Horários extras                                                     */
+/* ------------------------------------------------------------------ */
+
+export async function listarHorariosExtras(filtro?: string | Periodo): Promise<HorarioExtra[]> {
+  const periodo = typeof filtro === 'string' ? { de: filtro, ate: filtro } : filtro;
+  return (await repo()).listarHorariosExtras(periodo);
+}
+
+/** Abre um horário só nesta data (ex.: sábado 07:30 antes da abertura). */
+export async function salvarHorarioExtra(data: string, hora: string): Promise<HorarioExtra> {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) throw new Error('Horário inválido (use HH:mm)');
+  return (await repo()).inserirHorarioExtra(data, hora);
+}
+
+export async function removerHorarioExtra(id: string): Promise<void> {
+  await (await repo()).removerHorarioExtra(id);
+}
+
+/* ------------------------------------------------------------------ */
 /* Agendamentos                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -325,10 +548,22 @@ export async function getAgendamento(id: string): Promise<Agendamento | undefine
  */
 export async function inserirAgendamento(
   dados: NovoAgendamento,
-  validar: (agendamentosDaData: Agendamento[]) => void = () => {},
+  validar: (ctx: ContextoTrava) => void = () => {},
+  opcoes?: OpcoesTrava,
 ): Promise<Agendamento> {
   return (await repo()).inserirAgendamentoComTrava(
     { ...dados, whatsapp: normalizarWhatsapp(dados.whatsapp) },
     validar,
+    opcoes,
   );
+}
+
+/** Reservas aguardando Pix com prazo vencido → EXPIRADO (libera o horário). */
+export async function expirarPagamentosPendentes(agora: Date = new Date()): Promise<void> {
+  await (await repo()).expirarPagamentosPendentes(agora);
+}
+
+export async function contarPagamentosPendentes(agora: Date = new Date()): Promise<number> {
+  await expirarPagamentosPendentes(agora);
+  return (await (await repo()).listarAgendamentos({ status: ['PENDENTE_PAGAMENTO'] })).length;
 }

@@ -48,6 +48,15 @@ export const ANTECEDENCIA_MINIMA_PADRAO_MIN = 60;
 /** Ciclo dos planos mensais, em dias. */
 export const CICLO_PLANO_DIAS = 30;
 
+/**
+ * Máximo de atendimentos com crédito de plano por semana (segunda a domingo,
+ * fuso da barbearia). Vale para todos os planos.
+ */
+export const LIMITE_USOS_PLANO_SEMANA = 1;
+
+/** Minutos que um agendamento avulso segura o horário aguardando o Pix (padrão). */
+export const RESERVA_PAGAMENTO_PADRAO_MIN = 30;
+
 /** Senha padrão do /admin quando ADMIN_PASSWORD não está definida. */
 export const ADMIN_PASSWORD_PADRAO = '1234';
 

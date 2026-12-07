@@ -64,7 +64,7 @@ describe('agendamento com assinante', () => {
     await db.aprovarAssinatura(assinatura.id);
     const data = proximoDiaUtil();
 
-    const ag = await agendar({ data, hora: '09:30', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO', 'BARBA'] });
+    const { agendamento: ag } = await agendar({ data, hora: '09:30', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO', 'BARBA'] });
     expect(ag.valorCentavos).toBe(0);
     expect(ag.assinaturaId).toBe(assinatura.id);
     expect((await db.getAssinatura(assinatura.id))?.creditosRestantes).toBe(4);
@@ -81,7 +81,7 @@ describe('agendamento com assinante', () => {
     const { assinatura } = await contratarPlano({ nome: 'Ana', whatsapp: '33988881111', planoId: 'BRONZE' });
     await db.aprovarAssinatura(assinatura.id);
     const data = proximoDiaUtil();
-    const ag = await agendar({ data, hora: '09:30', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO'] });
+    const { agendamento: ag } = await agendar({ data, hora: '09:30', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO'] });
     expect(ag.valorCentavos).toBe(0);
 
     await db.cancelarAssinatura(assinatura.id); // zera créditos
@@ -97,14 +97,14 @@ describe('agendamento com assinante', () => {
     const { assinatura } = await contratarPlano({ nome: 'Ana', whatsapp: '33988881111', planoId: 'BRONZE' });
     await db.aprovarAssinatura(assinatura.id);
     const data = proximoDiaUtil();
-    const ag = await agendar({ data, hora: '10:15', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO'] });
+    const { agendamento: ag } = await agendar({ data, hora: '10:15', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO'] });
     expect((await getAvailableSlots(data)).find((s) => s.hora === '10:15')?.status).toBe('ocupado');
     await cancelarAgendamento(ag.id);
     expect((await db.getAssinatura(assinatura.id))?.creditosRestantes).toBe(4);
     expect((await getAvailableSlots(data)).find((s) => s.hora === '10:15')?.status).toBe('livre');
     await expect(marcarFalta(ag.id)).rejects.toThrow(/em aberto/);
 
-    const ag2 = await agendar({ data, hora: '11:00', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO'] });
+    const { agendamento: ag2 } = await agendar({ data, hora: '11:00', nome: 'Ana', whatsapp: '33988881111', servicos: ['CABELO'] });
     await marcarFalta(ag2.id);
     expect((await db.getAssinatura(assinatura.id))?.creditosRestantes).toBe(4);
   });
@@ -135,7 +135,7 @@ describe('duração dos serviços', () => {
     expect(await horariosLivres(data, completo)).not.toContain('11:00');
     expect(await horariosLivres(data, ['CABELO'])).toContain('11:00');
 
-    const ag = await agendar({ data, hora: '09:30', nome: 'Bia', whatsapp: '33911112222', servicos: completo });
+    const { agendamento: ag } = await agendar({ data, hora: '09:30', nome: 'Bia', whatsapp: '33911112222', servicos: completo });
     expect(ag.duracaoMin).toBe(90);
     const slots = await getAvailableSlots(data);
     expect(slots.find((s) => s.hora === '10:15')?.status).toBe('ocupado');
@@ -148,7 +148,7 @@ describe('duração dos serviços', () => {
 describe('bloqueios com conflito', () => {
   it('não grava sem confirmação e lista afetados; grava com confirmação sem cancelar ninguém', async () => {
     const data = proximoDiaUtil();
-    const ag = await agendar({ data, hora: '09:30', nome: 'Bia', whatsapp: '33911112222', servicos: ['CABELO'] });
+    const { agendamento: ag } = await agendar({ data, hora: '09:30', nome: 'Bia', whatsapp: '33911112222', servicos: ['CABELO'] });
 
     const tentativa = await criarBloqueio({ data, tipo: 'TURNO', turno: 'MANHA' });
     expect(tentativa.ok).toBe(false);
@@ -157,7 +157,8 @@ describe('bloqueios com conflito', () => {
 
     const ok = await criarBloqueio({ data, tipo: 'TURNO', turno: 'MANHA' }, true);
     expect(ok.ok).toBe(true);
-    expect((await db.getAgendamento(ag.id))?.status).toBe('AGENDADO');
+    // O bloqueio não mexe no agendamento (avulso continua aguardando o Pix).
+    expect((await db.getAgendamento(ag.id))?.status).toBe('PENDENTE_PAGAMENTO');
   });
 
   it('cliente fixo entra na lista de conflitos', async () => {

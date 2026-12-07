@@ -7,6 +7,7 @@ import {
   ANTECEDENCIA_MINIMA_PADRAO_MIN,
   BARBEARIA,
   DURACAO_SLOT_PADRAO_MIN,
+  RESERVA_PAGAMENTO_PADRAO_MIN,
   TURNOS_PADRAO,
 } from '@/lib/config';
 import type { Configuracoes, GradeDia, GradeSemanal, ServicoAvulso } from '@/types/models';
@@ -37,6 +38,7 @@ export function configuracoesPadrao(): Configuracoes {
     grade: structuredClone(GRADE_PADRAO),
     duracaoSlotMin: DURACAO_SLOT_PADRAO_MIN,
     antecedenciaMinimaMin: ANTECEDENCIA_MINIMA_PADRAO_MIN,
+    reservaPagamentoMin: RESERVA_PAGAMENTO_PADRAO_MIN,
     turnos: TURNOS_PADRAO.map((t) => ({ ...t })),
   };
 }

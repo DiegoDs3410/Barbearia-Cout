@@ -6,8 +6,10 @@ import { ServicosAvulsos } from '@/components/servicos/ServicosAvulsos';
 import { Logo } from '@/components/ui/Logo';
 import { btnPrimary, btnSecondary } from '@/components/ui/styles';
 import { BARBEARIA } from '@/lib/config';
+import { nomeBarbeariaCache } from '@/services/marca';
 
-export default function Home() {
+export default async function Home() {
+  const nome = await nomeBarbeariaCache();
   return (
     <>
       <header className="relative overflow-hidden px-4 pt-10 pb-12">
@@ -17,7 +19,7 @@ export default function Home() {
         />
         <div className="relative mx-auto flex max-w-md flex-col items-center text-center">
           <Logo size={220} priority className="h-auto w-52 sm:w-60" />
-          <h1 className="sr-only">{BARBEARIA.nome}</h1>
+          <h1 className="sr-only">{nome}</h1>
           <p className="mt-2 text-lg font-medium text-neutral-200">{BARBEARIA.slogan}</p>
 
           <div className="mt-8 flex w-full flex-col gap-3">

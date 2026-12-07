@@ -6,8 +6,8 @@ import { PixModal } from '@/components/pix/PixModal';
 import { eyebrow, sectionTitle } from '@/components/ui/styles';
 import { useDadosPublicos } from '@/components/useDadosPublicos';
 import { formatarBRL } from '@/lib/money';
-import { NOMES_SERVICOS, PLANOS } from '@/lib/plans';
-import type { Plano } from '@/types/models';
+import { nomeServico, PLANOS } from '@/lib/plans';
+import type { Plano, ServicoAvulso } from '@/types/models';
 
 /** Cards dos 4 planos + modal Pix. Usado na home e em /planos. */
 export function PlanosSection({ titulo = true }: { titulo?: boolean }) {
@@ -17,6 +17,7 @@ export function PlanosSection({ titulo = true }: { titulo?: boolean }) {
   const publicos = useDadosPublicos();
   const carregado = publicos.estado === 'ok';
   const planos = carregado ? publicos.dados.planos : PLANOS;
+  const catalogo = carregado ? publicos.dados.servicos : [];
 
   return (
     <section id="planos" aria-labelledby={titulo ? 'planos-titulo' : undefined} className="scroll-mt-20">
@@ -32,7 +33,7 @@ export function PlanosSection({ titulo = true }: { titulo?: boolean }) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         {planos.map((plano) => (
-          <PlanoCard key={plano.id} plano={plano} pronto={carregado} onAssinar={() => setSelecionado(plano)} />
+          <PlanoCard key={plano.id} plano={plano} catalogo={catalogo} pronto={carregado} onAssinar={() => setSelecionado(plano)} />
         ))}
       </div>
 
@@ -54,7 +55,17 @@ export function PlanosSection({ titulo = true }: { titulo?: boolean }) {
   );
 }
 
-function PlanoCard({ plano, pronto, onAssinar }: { plano: Plano; pronto: boolean; onAssinar: () => void }) {
+function PlanoCard({
+  plano,
+  catalogo,
+  pronto,
+  onAssinar,
+}: {
+  plano: Plano;
+  catalogo: ServicoAvulso[];
+  pronto: boolean;
+  onAssinar: () => void;
+}) {
   const Icone = plano.id === 'DIAMANTE' ? Gem : Crown;
   const porAtendimento = Math.round(plano.precoCentavos / plano.creditosPorCiclo);
 
@@ -68,12 +79,12 @@ function PlanoCard({ plano, pronto, onAssinar }: { plano: Plano; pronto: boolean
         className="pointer-events-none absolute inset-x-0 top-0 h-24 opacity-20"
         style={{ background: `radial-gradient(120% 100% at 50% 0%, ${plano.cor}, transparent 70%)` }}
       />
-      <div className="relative flex items-center justify-between">
-        <h3 className="flex items-center gap-2 text-xl font-bold" style={{ color: plano.cor }}>
-          <Icone className="size-5" aria-hidden /> {plano.nome}
+      <div className="relative flex items-center justify-between gap-3">
+        <h3 className="flex min-w-0 items-center gap-2 text-xl font-bold break-words" style={{ color: plano.cor }}>
+          <Icone className="size-5 shrink-0" aria-hidden /> {plano.nome}
         </h3>
         <span
-          className="rounded-full px-3 py-1 text-xs font-semibold text-black"
+          className="shrink-0 rounded-full px-3 py-1 text-xs font-semibold text-black"
           style={{ backgroundColor: plano.cor }}
         >
           {plano.creditosPorCiclo}x/mês
@@ -85,17 +96,18 @@ function PlanoCard({ plano, pronto, onAssinar }: { plano: Plano; pronto: boolean
         <span className="text-sm text-neutral-400"> /30 dias</span>
       </p>
       <p className="relative text-xs text-neutral-500">≈ {formatarBRL(porAtendimento)} por atendimento</p>
+      {plano.descricao && <p className="relative mt-3 text-sm break-words text-neutral-300">{plano.descricao}</p>}
 
       <ul className="relative mt-4 flex-1 space-y-2 text-sm text-neutral-200">
         {plano.servicos.map((s) => (
           <li key={s} className="flex items-center gap-2">
             <Check className="size-4 shrink-0" style={{ color: plano.cor }} aria-hidden />
-            {NOMES_SERVICOS[s]}
+            {nomeServico(s, catalogo)}
           </li>
         ))}
         <li className="flex items-center gap-2">
           <Check className="size-4 shrink-0" style={{ color: plano.cor }} aria-hidden />
-          {plano.creditosPorCiclo} atendimentos no ciclo
+          {plano.creditosPorCiclo} atendimentos no ciclo (até 1 por semana)
         </li>
       </ul>
 

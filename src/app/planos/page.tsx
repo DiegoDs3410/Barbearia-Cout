@@ -5,12 +5,12 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { PlanosSection } from '@/components/planos/PlanosSection';
 import { btnSecondary, eyebrow, sectionTitle } from '@/components/ui/styles';
-import { BARBEARIA } from '@/lib/config';
+import { nomeBarbeariaCache } from '@/services/marca';
 
-export const metadata: Metadata = {
-  title: `Planos Mensais — ${BARBEARIA.nome}`,
-  description: 'Assine um plano mensal da Barbearia Cout e pague com Pix.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const nome = await nomeBarbeariaCache();
+  return { title: `Planos Mensais — ${nome}`, description: `Assine um plano mensal da ${nome} e pague com Pix.` };
+}
 
 export default function PlanosPage() {
   return (
@@ -21,7 +21,7 @@ export default function PlanosPage() {
           <p className={eyebrow}>Assinatura</p>
           <h1 className={`${sectionTitle} mt-2`}>Planos Mensais</h1>
           <p className="mt-2 text-sm text-neutral-400">
-            Escolha o plano, pague no Pix e envie o comprovante. Liberado após a confirmação do barbeiro.
+            Escolha o plano, pague no Pix e envie o comprovante. Liberado após a confirmação do pagamento.
           </p>
         </div>
         <PlanosSection titulo={false} />

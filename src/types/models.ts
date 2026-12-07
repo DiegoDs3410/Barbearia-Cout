@@ -6,12 +6,18 @@
  */
 import type { Turno, TurnoId } from '@/lib/config';
 
-export type ServicoBase = 'CABELO' | 'BARBA' | 'SOBRANCELHA';
+/**
+ * Código de um serviço base ("CABELO", "BARBA", "SOBRANCELHA" ou um criado no
+ * /admin, ex. "PIGMENTACAO"). Maiúsculas, dígitos e _ (2–30 caracteres).
+ */
+export type ServicoBase = string;
 
 /** Item do catálogo avulso (pode ser um combo de serviços base). */
 export interface ServicoAvulso {
   id: string;
   nome: string;
+  descricao?: string;
+  /** 1 código = serviço individual; vários = combo de individuais. */
   componentes: ServicoBase[];
   precoCentavos: number;
   /** Duração estimada em minutos (o agendamento reserva slots suficientes). */
@@ -19,15 +25,19 @@ export interface ServicoAvulso {
   ativo: boolean;
 }
 
-export type PlanoId = 'BRONZE' | 'PRATA' | 'OURO' | 'DIAMANTE';
+/** Código do plano ("BRONZE", "OURO"… ou um criado no /admin). */
+export type PlanoId = string;
 
 export interface Plano {
   id: PlanoId;
   nome: string;
+  descricao?: string;
   precoCentavos: number;
   servicos: ServicoBase[];
   creditosPorCiclo: number;
   cor: string;
+  /** Inativo: some do site e não aceita novas assinaturas (as existentes seguem). */
+  ativo: boolean;
 }
 
 export type StatusAssinatura = 'PENDENTE' | 'ATIVA' | 'RECUSADA' | 'EXPIRADA' | 'CANCELADA';
@@ -84,7 +94,17 @@ export interface Bloqueio {
   criadoEm: string;
 }
 
-export type StatusAgendamento = 'AGENDADO' | 'CONCLUIDO' | 'CANCELADO' | 'FALTOU';
+/**
+ * PENDENTE_PAGAMENTO → (AGENDADO | CANCELADO | EXPIRADO)
+ * AGENDADO → (CONCLUIDO | CANCELADO | FALTOU)
+ */
+export type StatusAgendamento =
+  | 'PENDENTE_PAGAMENTO'
+  | 'EXPIRADO'
+  | 'AGENDADO'
+  | 'CONCLUIDO'
+  | 'CANCELADO'
+  | 'FALTOU';
 
 export interface Agendamento {
   id: string;
@@ -95,14 +115,25 @@ export interface Agendamento {
   nome: string;
   whatsapp: string;
   servicos: ServicoBase[];
-  /** Valor a pagar no local (0 quando 100% coberto pelo plano). */
+  /** Valor do atendimento (0 quando 100% coberto pelo plano). */
   valorCentavos: number;
   /** Preenchido quando o atendimento usa crédito de plano. */
   assinaturaId?: string;
   status: StatusAgendamento;
   /** true depois que o crédito foi descontado (ao concluir). */
   creditoConsumido: boolean;
+  /** Enquanto PENDENTE_PAGAMENTO: até quando o horário fica reservado (ISO). */
+  expiraEm?: string;
+  /** Quando o barbeiro confirmou o Pix (ISO). */
+  pagamentoConfirmadoEm?: string;
   criadoEm: string;
+}
+
+/** Horário aberto apenas numa data (fora da grade padrão). */
+export interface HorarioExtra {
+  id: string;
+  data: string;
+  hora: string;
 }
 
 export interface GradeDia {
@@ -117,12 +148,16 @@ export interface GradeDia {
 export type GradeSemanal = [GradeDia, GradeDia, GradeDia, GradeDia, GradeDia, GradeDia, GradeDia];
 
 export interface Configuracoes {
+  /** Nome exibido no site. Vazio → BARBEARIA.nome. */
+  nomeBarbearia?: string;
   pixChave: string;
   /** WhatsApp oficial (apenas dígitos, com DDI). Vazio → BARBEARIA.whatsapp. */
   whatsappOficial?: string;
   grade: GradeSemanal;
   duracaoSlotMin: number;
   antecedenciaMinimaMin: number;
+  /** Minutos que um avulso segura o horário aguardando o Pix. */
+  reservaPagamentoMin: number;
   turnos: Turno[];
 }
 

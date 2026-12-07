@@ -18,6 +18,7 @@ import type {
   ClienteFixo,
   Configuracoes,
   FixoExcecao,
+  HorarioExtra,
   Plano,
   PlanoId,
   ServicoAvulso,
@@ -48,6 +49,27 @@ export type NovaAssinatura = Omit<Assinatura, 'id' | 'criadoEm'>;
 export type NovoClienteFixo = Omit<ClienteFixo, 'id' | 'criadoEm'>;
 export type NovoBloqueio = Omit<Bloqueio, 'id' | 'criadoEm'>;
 
+/** O que a validação recebe, relido DENTRO da trava (transação). */
+export interface ContextoTrava {
+  /** Agendamentos (qualquer status) da data alvo — sem o próprio, numa edição. */
+  agendamentosDaData: Agendamento[];
+  /** Agendamentos (qualquer status) da assinatura na semana pedida — sem o próprio. */
+  usosDoPlanoNaSemana: Agendamento[];
+}
+
+export interface OpcoesTrava {
+  /** Também trava a assinatura e carrega os agendamentos dela nesta semana. */
+  assinaturaId?: string;
+  semana?: Periodo;
+}
+
+/** Resultado de `montar` numa edição sob trava. */
+export interface AlteracaoAgendamento {
+  parcial: Partial<NovoAgendamento>;
+  /** Devolve +1 crédito à assinatura do agendamento (na mesma transação). */
+  devolverCredito?: boolean;
+}
+
 export interface Repositorio {
   /* Configurações (registro único) */
   lerConfiguracoes(): Promise<Configuracoes | null>;
@@ -61,6 +83,8 @@ export interface Repositorio {
   /* Planos */
   listarPlanos(): Promise<Plano[]>;
   atualizarPrecoPlano(id: PlanoId, precoCentavos: number): Promise<void>;
+  /** Cria ou atualiza pelo código (`id`). Novos entram no fim da lista. */
+  salvarPlano(plano: Plano): Promise<Plano>;
 
   /* Assinaturas */
   listarAssinaturas(filtro?: FiltroAssinaturas): Promise<Assinatura[]>;
@@ -88,6 +112,12 @@ export interface Repositorio {
   inserirBloqueio(dados: NovoBloqueio): Promise<Bloqueio>;
   removerBloqueio(id: string): Promise<void>;
 
+  /* Horários extras */
+  listarHorariosExtras(periodo?: Periodo): Promise<HorarioExtra[]>;
+  /** Idempotente: devolve o existente se a data/hora já estiver aberta. */
+  inserirHorarioExtra(data: string, hora: string): Promise<HorarioExtra>;
+  removerHorarioExtra(id: string): Promise<void>;
+
   /* Agendamentos */
   listarAgendamentos(filtro?: FiltroAgendamentos): Promise<Agendamento[]>;
   getAgendamento(id: string): Promise<Agendamento | null>;
@@ -98,8 +128,24 @@ export interface Repositorio {
    */
   inserirAgendamentoComTrava(
     dados: NovoAgendamento,
-    validar: (agendamentosDaData: Agendamento[]) => void,
+    validar: (ctx: ContextoTrava) => void,
+    opcoes?: OpcoesTrava,
   ): Promise<Agendamento>;
+  /**
+   * Edição sob trava da data `dataAlvo` (e da assinatura, se pedida): relê o
+   * agendamento e o contexto, chama `montar` (que lança se não puder) e grava
+   * tudo numa transação, inclusive a devolução de crédito.
+   */
+  atualizarAgendamentoComTrava(
+    id: string,
+    dataAlvo: string,
+    montar: (atual: Agendamento, ctx: ContextoTrava) => AlteracaoAgendamento,
+    opcoes?: OpcoesTrava,
+  ): Promise<Agendamento>;
+  /** Exclui; se o crédito já tinha sido consumido, devolve-o (transação). */
+  removerAgendamento(id: string): Promise<Agendamento>;
+  /** PENDENTE_PAGAMENTO com `expiraEm` ≤ agora → EXPIRADO. */
+  expirarPagamentosPendentes(agora: Date): Promise<void>;
   /**
    * Atualiza só se o status atual for `statusEsperado` (evita conclusão/cancelamento
    * duplicado em concorrência). Devolve null se o status já mudou.

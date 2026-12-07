@@ -68,3 +68,15 @@ export function proximaOcorrenciaFixo(fixo: { diaSemana: number }, aPartirDe: st
   for (let i = 0; i < 7 && diaDaSemana(d) !== fixo.diaSemana; i++) d = somarDias(d, 1);
   return d;
 }
+
+/** Segunda-feira da semana (seg–dom) da data "YYYY-MM-DD". */
+export function inicioDaSemana(data: string): string {
+  const dow = diaDaSemana(data);
+  return somarDias(data, dow === 0 ? -6 : 1 - dow);
+}
+
+/** Semana (segunda a domingo) que contém a data. */
+export function semanaDe(data: string): { de: string; ate: string } {
+  const de = inicioDaSemana(data);
+  return { de, ate: somarDias(de, 6) };
+}

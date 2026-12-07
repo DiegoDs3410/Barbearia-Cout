@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarX2, Plus, Trash2, Undo2, UserPlus } from 'lucide-react';
+import { CalendarX2, Pencil, Plus, Trash2, Undo2, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Sheet } from '@/components/ui/Sheet';
 import { btnPrimary, btnSecondary, card, input, label } from '@/components/ui/styles';
@@ -15,7 +15,7 @@ import {
 import { formatarData, proximaOcorrenciaFixo } from '@/lib/datetime';
 import { formatarWhatsapp, mascararTelefone, normalizarWhatsapp, whatsappValido } from '@/lib/phone';
 import { descreverServicos } from '@/lib/plans';
-import type { ClienteFixo, ServicoBase } from '@/types/models';
+import type { ClienteFixo, ServicoAvulso, ServicoBase } from '@/types/models';
 import {
   BotaoWhatsapp,
   btnAcao,
@@ -44,9 +44,10 @@ export function AbaFixos() {
 
 function ConteudoFixos({ dados }: { dados: DadosFixos }) {
   const { executar, ocupado } = usePainel();
-  const [novo, setNovo] = useState(false);
+  // null = fechado; 'novo' = cadastro; ClienteFixo = edição.
+  const [form, setForm] = useState<'novo' | ClienteFixo | null>(null);
 
-  const { hoje, excecoes, creditosPorFixo, horariosPorDia } = dados;
+  const { hoje, excecoes, creditosPorFixo, horariosPorDia, catalogo } = dados;
   const fixos = dados.fixos
     .filter((f) => f.ativo)
     .sort((a, b) => a.diaSemana - b.diaSemana || a.hora.localeCompare(b.hora));
@@ -60,7 +61,7 @@ function ConteudoFixos({ dados }: { dados: DadosFixos }) {
         </p>
       </div>
 
-      <button type="button" onClick={() => setNovo(true)} className={btnPrimary}>
+      <button type="button" onClick={() => setForm('novo')} className={btnPrimary}>
         <UserPlus className="size-5" aria-hidden /> Cadastrar cliente fixo
       </button>
 
@@ -86,7 +87,7 @@ function ConteudoFixos({ dados }: { dados: DadosFixos }) {
                       <p className="truncate font-semibold text-neutral-100">{f.nome}</p>
                       <p className="text-xs text-neutral-400">
                         Toda {DIAS[f.diaSemana].toLowerCase()} às {f.hora}
-                        {f.servicos?.length ? ` · ${descreverServicos(f.servicos)}` : ''}
+                        {f.servicos?.length ? ` · ${descreverServicos(f.servicos, catalogo)}` : ''}
                       </p>
                       {f.whatsapp && <p className="text-xs text-neutral-500">{formatarWhatsapp(f.whatsapp)}</p>}
                       {creditos !== undefined && <p className="mt-0.5 text-xs text-cout-gold">Assinante · {creditos} créditos</p>}
@@ -114,7 +115,7 @@ function ConteudoFixos({ dados }: { dados: DadosFixos }) {
                     </ul>
                   )}
 
-                  <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
+                  <div className="mt-3 grid grid-cols-[1fr_auto_auto] gap-2">
                     <button
                       type="button"
                       disabled={proximaLiberada || ocupado}
@@ -124,11 +125,19 @@ function ConteudoFixos({ dados }: { dados: DadosFixos }) {
                           `Liberado ${formatarData(proxima, { day: '2-digit', month: '2-digit' })} — horário aberto na agenda`,
                         )
                       }
-                      className={`${btnAcao} border border-cout-gold/50 text-cout-gold hover:bg-cout-gold/10`}
+                      className={`${btnAcao} min-w-0 border border-cout-gold/50 px-2 text-center leading-tight text-cout-gold hover:bg-cout-gold/10`}
                     >
                       {proximaLiberada
                         ? `Liberado em ${formatarData(proxima, { day: '2-digit', month: '2-digit' })}`
                         : `Liberar apenas esta semana (${formatarData(proxima, { day: '2-digit', month: '2-digit' })})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm(f)}
+                      aria-label={`Editar ${f.nome}`}
+                      className={`${btnAcao} w-12 border border-white/10 px-0 text-neutral-200 hover:bg-white/5`}
+                    >
+                      <Pencil className="size-5" aria-hidden />
                     </button>
                     <button
                       type="button"
@@ -151,33 +160,51 @@ function ConteudoFixos({ dados }: { dados: DadosFixos }) {
         )}
       </section>
 
-      <Sheet open={novo} onClose={() => setNovo(false)} title="Novo cliente fixo">
-        {novo && <FormFixo onClose={() => setNovo(false)} existentes={fixos} horariosPorDia={horariosPorDia} />}
+      <Sheet open={!!form} onClose={() => setForm(null)} title={form === 'novo' ? 'Novo cliente fixo' : 'Editar cliente fixo'}>
+        {form && (
+          <FormFixo
+            key={form === 'novo' ? 'novo' : form.id}
+            fixo={form === 'novo' ? undefined : form}
+            onClose={() => setForm(null)}
+            existentes={fixos}
+            horariosPorDia={horariosPorDia}
+            catalogo={catalogo}
+          />
+        )}
       </Sheet>
     </div>
   );
 }
 
 function FormFixo({
+  fixo,
   onClose,
   existentes,
   horariosPorDia,
+  catalogo,
 }: {
+  fixo?: ClienteFixo;
   onClose: () => void;
   existentes: ClienteFixo[];
   horariosPorDia: string[][];
+  catalogo: ServicoAvulso[];
 }) {
   const { executar, ocupado } = usePainel();
-  const [nome, setNome] = useState('');
-  const [telefone, setTelefone] = useState('');
-  const [dia, setDia] = useState(5);
-  const [hora, setHora] = useState('');
-  const [servicos, setServicos] = useState<ServicoBase[]>(['CABELO']);
+  const [nome, setNome] = useState(fixo?.nome ?? '');
+  const [telefone, setTelefone] = useState(() => (fixo?.whatsapp ? mascararTelefone(fixo.whatsapp) : ''));
+  const [dia, setDia] = useState(fixo?.diaSemana ?? 5);
+  const [hora, setHora] = useState(fixo?.hora ?? '');
+  const [servicos, setServicos] = useState<ServicoBase[]>(() => {
+    if (fixo?.servicos?.length) return fixo.servicos;
+    const primeiro = catalogo.find((s) => s.ativo && s.componentes.length === 1);
+    return primeiro ? [primeiro.componentes[0]] : [];
+  });
   const [erro, setErro] = useState<string | null>(null);
 
   // Horários da grade daquele dia da semana (calculados no servidor).
-  const horarios = horariosPorDia[dia] ?? [];
-  const ocupados = new Set(existentes.filter((f) => f.diaSemana === dia).map((f) => f.hora));
+  const grade = horariosPorDia[dia] ?? [];
+  const horarios = fixo && dia === fixo.diaSemana && !grade.includes(fixo.hora) ? [fixo.hora, ...grade].sort() : grade;
+  const ocupados = new Set(existentes.filter((f) => f.diaSemana === dia && f.id !== fixo?.id).map((f) => f.hora));
 
   async function salvar(e: FormEvent) {
     e.preventDefault();
@@ -190,6 +217,7 @@ function FormFixo({
     const ok = await executar(
       () =>
         salvarClienteFixoAction({
+          id: fixo?.id,
           nome: nome.trim(),
           whatsapp: telefone ? normalizarWhatsapp(telefone) : '',
           diaSemana: dia,
@@ -207,7 +235,14 @@ function FormFixo({
         <label htmlFor="fx-nome" className={label}>
           Nome
         </label>
-        <input id="fx-nome" className={input} value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome do cliente" />
+        <input
+          id="fx-nome"
+          className={input}
+          value={nome}
+          onChange={(e) => setNome(e.target.value)}
+          autoComplete="off"
+          placeholder="Nome do cliente"
+        />
       </div>
       <div>
         <label htmlFor="fx-whats" className={label}>
@@ -224,7 +259,7 @@ function FormFixo({
       </div>
       <div>
         <p className={label}>Dia da semana</p>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-4 gap-2 min-[400px]:grid-cols-7">
           {DIAS_CURTOS.map((d, i) => (
             <button
               key={d}
@@ -249,7 +284,7 @@ function FormFixo({
         {horarios.length === 0 ? (
           <Vazio>A barbearia fica fechada às {DIAS[dia].toLowerCase()}s.</Vazio>
         ) : (
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-3 gap-2 min-[400px]:grid-cols-4">
             {horarios.map((h) => (
               <button
                 key={h}
@@ -257,7 +292,7 @@ function FormFixo({
                 disabled={ocupados.has(h)}
                 aria-pressed={hora === h}
                 onClick={() => setHora(h)}
-                className={`h-12 rounded-xl border font-mono text-sm font-semibold transition disabled:line-through disabled:opacity-35 ${
+                className={`h-12 rounded-xl border font-mono text-base font-semibold transition disabled:line-through disabled:opacity-35 ${
                   hora === h ? 'border-cout-gold bg-cout-gold text-black' : 'border-white/10 bg-cout-black text-neutral-200'
                 }`}
               >
@@ -269,7 +304,7 @@ function FormFixo({
       </div>
       <div>
         <p className={label}>Serviço</p>
-        <SeletorServicos valor={servicos} onChange={setServicos} />
+        <SeletorServicos valor={servicos} onChange={setServicos} catalogo={catalogo} />
       </div>
       {erro && (
         <p role="alert" className="text-sm text-red-400">
@@ -277,7 +312,7 @@ function FormFixo({
         </p>
       )}
       <button type="submit" disabled={ocupado} aria-busy={ocupado} className={btnPrimary}>
-        <Plus className="size-5" aria-hidden /> {ocupado ? 'Salvando…' : 'Salvar cliente fixo'}
+        <Plus className="size-5" aria-hidden /> {ocupado ? 'Salvando…' : fixo ? 'Salvar alterações' : 'Salvar cliente fixo'}
       </button>
       <button type="button" onClick={onClose} className={btnSecondary}>
         Cancelar

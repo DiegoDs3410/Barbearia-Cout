@@ -1,28 +1,34 @@
 'use client';
 
-import { BadgeCheck, CalendarClock, Crown, RefreshCw, Save, X } from 'lucide-react';
+import { BadgeCheck, CalendarClock, Crown, Minus, Pencil, Plus, RefreshCw, Save, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
+  ajustarCreditosAction,
   aprovarAssinaturaAction,
   cancelarAssinaturaAction,
   dadosPlanosAction,
   recusarAssinaturaAction,
   renovarAssinaturaAction,
-  salvarConfiguracoesAction,
+  salvarPlanoAction,
   type DadosPlanosAdmin,
 } from '@/app/actions/admin';
-import { btnPrimary, card, input, label } from '@/components/ui/styles';
-import { BARBEARIA } from '@/lib/config';
+import { Sheet } from '@/components/ui/Sheet';
+import { btnPrimary, btnSecondary, card, input, label } from '@/components/ui/styles';
 import { dataNaBarbearia, formatarData, hojeNaBarbearia } from '@/lib/datetime';
 import { formatarBRL } from '@/lib/money';
-import { formatarWhatsapp, normalizarWhatsapp } from '@/lib/phone';
-import { getPlano } from '@/lib/plans';
-import type { Assinatura, Plano, PlanoId, StatusAssinatura } from '@/types/models';
+import { formatarWhatsapp } from '@/lib/phone';
+import { descreverServicos } from '@/lib/plans';
+import type { Assinatura, Plano, ServicoAvulso, ServicoBase, StatusAssinatura } from '@/types/models';
 import {
   BotaoWhatsapp,
   btnAcao,
+  CampoPreco,
+  centavosParaTexto,
   EstadoCarregamento,
   Etiqueta,
+  Interruptor,
+  paraCentavos,
+  SeletorServicos,
   TituloSecao,
   useDadosAdmin,
   usePainel,
@@ -86,16 +92,21 @@ function ConteudoPlanos({ dados }: { dados: DadosPlanosAdmin }) {
           <ul className="space-y-3">
             {visiveis.map((a) => (
               <li key={a.id}>
-                <CartaoAssinatura a={a} plano={planos.find((p) => p.id === a.planoId) ?? getPlano(a.planoId)} />
+                <CartaoAssinatura a={a} plano={planos.find((p) => p.id === a.planoId) ?? planoDesconhecido(a)} />
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <Configuracoes dados={dados} />
+      <GestaoPlanos planos={planos} servicos={dados.servicos} />
     </div>
   );
+}
+
+/** Plano removido do catálogo: mostra a assinatura mesmo assim. */
+function planoDesconhecido(a: Assinatura): Plano {
+  return { id: a.planoId, nome: a.planoId, precoCentavos: a.valorCentavos, servicos: [], creditosPorCiclo: a.creditosRestantes, cor: '#A3A3A3', ativo: false };
 }
 
 /* ------------------------------------------------------------------ */
@@ -108,7 +119,7 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
   const primeiro = a.nome.split(' ')[0];
 
   const rotuloStatus: Record<StatusAssinatura, string> = {
-    PENDENTE: 'Aguardando Pix',
+    PENDENTE: 'Aguardando pagamento',
     ATIVA: 'Ativo',
     EXPIRADA: 'Expirado',
     CANCELADA: 'Cancelado',
@@ -172,7 +183,7 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
             </span>
           </div>
           <div className="mt-2 flex gap-1" aria-hidden>
-            {Array.from({ length: plano.creditosPorCiclo }, (_, i) => (
+            {Array.from({ length: Math.max(plano.creditosPorCiclo, a.creditosRestantes) }, (_, i) => (
               <span
                 key={i}
                 className="h-2 flex-1 rounded-full"
@@ -180,10 +191,11 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
               />
             ))}
           </div>
+          <AjusteCreditos a={a} />
         </div>
       )}
 
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         {a.status === 'PENDENTE' && (
           <>
             <button
@@ -192,9 +204,9 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
               onClick={() =>
                 executar(() => aprovarAssinaturaAction(a.id), `${primeiro} ativo: ${plano.creditosPorCiclo} créditos por 30 dias`)
               }
-              className={`${btnAcao} flex-1 bg-gradient-to-r from-cout-gold to-cout-amber text-black`}
+              className={`${btnAcao} h-14 min-w-0 flex-1 bg-gradient-to-r from-cout-gold to-cout-amber text-base text-black`}
             >
-              <BadgeCheck className="size-5" aria-hidden /> Aprovar Pagamento
+              <BadgeCheck className="size-5 shrink-0" aria-hidden /> Confirmar Pagamento
             </button>
             <button
               type="button"
@@ -202,7 +214,7 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
               onClick={() => {
                 if (confirm(`Recusar a assinatura de ${a.nome}?`)) executar(() => recusarAssinaturaAction(a.id), 'Assinatura recusada');
               }}
-              className={`${btnAcao} border border-red-500/30 text-red-300 hover:bg-red-500/10`}
+              className={`${btnAcao} h-14 border border-red-500/30 text-red-300 hover:bg-red-500/10`}
             >
               <X className="size-5" aria-hidden /> Recusar
             </button>
@@ -219,7 +231,7 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
                   : `Renovar o plano de ${a.nome} por mais 30 dias com ${plano.creditosPorCiclo} créditos? Confirme que o Pix foi recebido.`;
               if (confirm(aviso)) executar(() => renovarAssinaturaAction(a.id), `Plano de ${primeiro} renovado por 30 dias`);
             }}
-            className={`${btnAcao} flex-1 border border-cout-gold/60 text-cout-gold hover:bg-cout-gold/10`}
+            className={`${btnAcao} min-w-0 flex-1 border border-cout-gold/60 text-cout-gold hover:bg-cout-gold/10`}
           >
             <RefreshCw className="size-5" aria-hidden /> Renovar +30 dias
           </button>
@@ -245,147 +257,215 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Configurações                                                       */
+/* Ajuste manual de créditos                                           */
 /* ------------------------------------------------------------------ */
 
-/** "90,00" | "90.00" | "90" | "R$ 1.234,50" → centavos (ou null se inválido). */
-function paraCentavos(texto: string): number | null {
-  let t = texto.replace(/[^\d,.]/g, '');
-  if (!t) return null;
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
-  const n = Number(t);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 100);
+function AjusteCreditos({ a }: { a: Assinatura }) {
+  const { executar, ocupado } = usePainel();
+  const [saldo, setSaldo] = useState(a.creditosRestantes);
+  const mudou = saldo !== a.creditosRestantes;
+  const passo = (d: number) => setSaldo((s) => Math.min(99, Math.max(0, s + d)));
+
+  return (
+    <div className="mt-3 flex items-center gap-2">
+      <span className="text-sm text-neutral-400">Ajustar:</span>
+      <button
+        type="button"
+        onClick={() => passo(-1)}
+        disabled={saldo <= 0}
+        aria-label="Diminuir créditos"
+        className="flex size-11 items-center justify-center rounded-xl border border-white/10 text-neutral-200 disabled:opacity-35"
+      >
+        <Minus className="size-5" aria-hidden />
+      </button>
+      <span className="w-8 text-center text-lg font-bold tabular-nums" aria-live="polite">
+        {saldo}
+      </span>
+      <button
+        type="button"
+        onClick={() => passo(1)}
+        disabled={saldo >= 99}
+        aria-label="Aumentar créditos"
+        className="flex size-11 items-center justify-center rounded-xl border border-white/10 text-neutral-200 disabled:opacity-35"
+      >
+        <Plus className="size-5" aria-hidden />
+      </button>
+      {mudou && (
+        <button
+          type="button"
+          disabled={ocupado}
+          onClick={() => executar(() => ajustarCreditosAction({ id: a.id, saldo }), `Saldo de ${a.nome.split(' ')[0]}: ${saldo} crédito(s)`)}
+          className={`${btnAcao} ml-auto h-11 bg-cout-gold text-black`}
+        >
+          <Save className="size-4" aria-hidden /> Salvar
+        </button>
+      )}
+    </div>
+  );
 }
 
-const paraTexto = (centavos: number) => (centavos / 100).toFixed(2).replace('.', ',');
+/* ------------------------------------------------------------------ */
+/* Planos: criar, editar, ativar/desativar                              */
+/* ------------------------------------------------------------------ */
 
-function Configuracoes({ dados }: { dados: DadosPlanosAdmin }) {
+function GestaoPlanos({ planos, servicos }: { planos: Plano[]; servicos: ServicoAvulso[] }) {
+  const [form, setForm] = useState<'novo' | Plano | null>(null);
+  return (
+    <section>
+      <TituloSecao>Planos mensais</TituloSecao>
+      <ul className="space-y-2">
+        {planos.map((p) => (
+          <li key={p.id} className={`${card} flex items-center gap-3 p-3 ${p.ativo ? '' : 'opacity-60'}`}>
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl text-black" style={{ backgroundColor: p.cor }} aria-hidden>
+              <Crown className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold text-neutral-100">
+                {p.nome} {!p.ativo && <span className="text-xs font-normal text-neutral-400">(inativo)</span>}
+              </p>
+              <p className="text-xs break-words text-neutral-400">
+                {formatarBRL(p.precoCentavos)} · {p.creditosPorCiclo} créditos · {descreverServicos(p.servicos, servicos)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setForm(p)}
+              aria-label={`Editar plano ${p.nome}`}
+              className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-white/10 text-neutral-200 hover:bg-white/5"
+            >
+              <Pencil className="size-5" aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => setForm('novo')} className={`${btnSecondary} mt-3`}>
+        <Plus className="size-5" aria-hidden /> Criar novo plano
+      </button>
+      <p className="mt-2 text-xs text-neutral-500">
+        Mudanças de créditos valem a partir do próximo ciclo (confirmação ou renovação). Limite: 1 atendimento pelo plano por semana.
+      </p>
+
+      <Sheet open={!!form} onClose={() => setForm(null)} title={form === 'novo' ? 'Novo plano' : 'Editar plano'}>
+        {form && (
+          <FormPlano
+            key={form === 'novo' ? 'novo' : form.id}
+            plano={form === 'novo' ? undefined : form}
+            servicos={servicos}
+            onClose={() => setForm(null)}
+          />
+        )}
+      </Sheet>
+    </section>
+  );
+}
+
+function FormPlano({ plano, servicos, onClose }: { plano?: Plano; servicos: ServicoAvulso[]; onClose: () => void }) {
   const { executar, ocupado } = usePainel();
-  const { planos, servicos } = dados;
-
-  // Valores iniciais vindos do banco; depois o formulário é dono do estado.
-  const [pix, setPix] = useState(dados.pixChave);
-  const [whats, setWhats] = useState(() => formatarWhatsapp(dados.whatsappOficial));
-  const [precosPlanos, setPrecosPlanos] = useState<Record<string, string>>(() =>
-    Object.fromEntries(planos.map((p) => [p.id, paraTexto(p.precoCentavos)])),
-  );
-  const [precosServicos, setPrecosServicos] = useState<Record<string, string>>(() =>
-    Object.fromEntries(servicos.map((s) => [s.id, paraTexto(s.precoCentavos)])),
-  );
+  const [nome, setNome] = useState(plano?.nome ?? '');
+  const [descricao, setDescricao] = useState(plano?.descricao ?? '');
+  const [preco, setPreco] = useState(plano ? centavosParaTexto(plano.precoCentavos) : '');
+  const [creditos, setCreditos] = useState(String(plano?.creditosPorCiclo ?? 4));
+  const [inclusos, setInclusos] = useState<ServicoBase[]>(plano?.servicos ?? []);
+  const [cor, setCor] = useState(plano?.cor ?? '#D4AF37');
+  const [ativo, setAtivo] = useState(plano?.ativo ?? true);
   const [erro, setErro] = useState<string | null>(null);
 
   async function salvar(e: FormEvent) {
     e.preventDefault();
     setErro(null);
-
-    // Chave Pix: CPF/CNPJ/telefone digitados com pontuação viram só dígitos.
-    let chave = pix.trim();
-    if (/^[\d.\-/()\s+]+$/.test(chave)) chave = chave.replace(/\D/g, '');
-    if (!chave || chave.length > 77) return setErro('Informe uma chave Pix válida.');
-
-    const numero = normalizarWhatsapp(whats);
-    if (!/^55\d{10,11}$/.test(numero)) return setErro('WhatsApp oficial inválido (DDD + número).');
-
-    const novosPlanos: Partial<Record<PlanoId, number>> = {};
-    for (const p of planos) {
-      const c = paraCentavos(precosPlanos[p.id] ?? '');
-      if (!c) return setErro(`Preço inválido no Plano ${p.nome}.`);
-      novosPlanos[p.id] = c;
+    if (nome.trim().length < 2) return setErro('Informe o nome do plano.');
+    const precoCentavos = paraCentavos(preco);
+    if (!precoCentavos) return setErro('Informe o preço do plano.');
+    const creditosPorCiclo = Number(creditos);
+    if (!Number.isInteger(creditosPorCiclo) || creditosPorCiclo < 1 || creditosPorCiclo > 60) {
+      return setErro('Créditos por ciclo: de 1 a 60.');
     }
-    const novosServicos: Record<string, number> = {};
-    for (const s of servicos) {
-      const c = paraCentavos(precosServicos[s.id] ?? '');
-      if (c === null) return setErro(`Preço inválido em ${s.nome}.`);
-      novosServicos[s.id] = c;
-    }
-
+    if (inclusos.length === 0) return setErro('Escolha ao menos um serviço incluso.');
     const ok = await executar(
       () =>
-        salvarConfiguracoesAction({
-          pixChave: chave,
-          whatsappOficial: numero,
-          precosPlanos: novosPlanos,
-          precosServicos: novosServicos,
+        salvarPlanoAction({
+          id: plano?.id,
+          nome: nome.trim(),
+          descricao: descricao.trim() || undefined,
+          precoCentavos,
+          creditosPorCiclo,
+          servicos: inclusos,
+          cor,
+          ativo,
         }),
-      'Configurações salvas',
+      plano ? 'Plano atualizado' : 'Plano criado',
     );
-    if (ok) setPix(chave);
+    if (ok) onClose();
   }
 
-  const campoPreco = (id: string, valor: string, onChange: (v: string) => void, cor?: string, nome?: string) => (
-    <div key={id} className="flex items-center gap-3">
-      <label htmlFor={`preco-${id}`} className="flex-1 text-sm font-medium text-neutral-200" style={cor ? { color: cor } : undefined}>
-        {nome}
-      </label>
-      <div className="relative w-36">
-        <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-neutral-500">R$</span>
-        <input
-          id={`preco-${id}`}
-          className={`${input} h-12 pl-10 text-right`}
-          inputMode="decimal"
-          value={valor}
-          onChange={(e) => onChange(e.target.value)}
+  return (
+    <form onSubmit={salvar} noValidate className="space-y-4 pb-2">
+      <div>
+        <label htmlFor="pl-nome" className={label}>
+          Nome
+        </label>
+        <input id="pl-nome" className={input} value={nome} onChange={(e) => setNome(e.target.value)} maxLength={40} autoComplete="off" />
+      </div>
+      <div>
+        <label htmlFor="pl-desc" className={label}>
+          Descrição (opcional)
+        </label>
+        <textarea
+          id="pl-desc"
+          className={`${input} h-24 py-3`}
+          value={descricao}
+          onChange={(e) => setDescricao(e.target.value)}
+          maxLength={200}
         />
       </div>
-    </div>
-  );
-
-  return (
-    <section>
-      <h2 className="mb-3 text-2xl font-bold">Configurações</h2>
-      <form onSubmit={salvar} noValidate className="space-y-4">
-        <div className={`${card} space-y-4 p-4`}>
-          <div>
-            <label htmlFor="cfg-pix" className={label}>
-              Chave Pix
-            </label>
-            <input id="cfg-pix" className={input} value={pix} onChange={(e) => setPix(e.target.value)} autoComplete="off" />
-            <p className="mt-1.5 text-xs text-neutral-500">
-              Padrão: CPF {BARBEARIA.pixChavePadrao}. Recebedor: {BARBEARIA.pixNomeRecebedor} · {BARBEARIA.pixCidade}.
-            </p>
-          </div>
-          <div>
-            <label htmlFor="cfg-whats" className={label}>
-              WhatsApp oficial (recebe comprovantes)
-            </label>
-            <input
-              id="cfg-whats"
-              className={input}
-              value={whats}
-              onChange={(e) => setWhats(e.target.value)}
-              inputMode="tel"
-              placeholder="(33) 99910-1252"
-            />
-            <p className="mt-1.5 text-xs text-neutral-500">
-              Se o link do WhatsApp não abrir a conversa certa, teste com/sem o 9 depois do DDD.
-            </p>
-          </div>
+      <div className="grid grid-cols-2 gap-3">
+        <CampoPreco id="pl-preco" rotulo="Preço (30 dias)" valor={preco} onChange={setPreco} />
+        <div>
+          <label htmlFor="pl-cred" className={label}>
+            Cortes/créditos
+          </label>
+          <input
+            id="pl-cred"
+            className={input}
+            inputMode="numeric"
+            value={creditos}
+            onChange={(e) => setCreditos(e.target.value.replace(/\D/g, '').slice(0, 2))}
+          />
         </div>
-
-        <div className={`${card} space-y-3 p-4`}>
-          <TituloSecao>Preços dos planos (30 dias)</TituloSecao>
-          {planos.map((p) =>
-            campoPreco(p.id, precosPlanos[p.id] ?? '', (v) => setPrecosPlanos((s) => ({ ...s, [p.id]: v })), p.cor, p.nome),
-          )}
-        </div>
-
-        <div className={`${card} space-y-3 p-4`}>
-          <TituloSecao>Serviços avulsos</TituloSecao>
-          {servicos.map((s) =>
-            campoPreco(s.id, precosServicos[s.id] ?? '', (v) => setPrecosServicos((st) => ({ ...st, [s.id]: v })), undefined, s.nome),
-          )}
-        </div>
-
-        {erro && (
-          <p role="alert" className="text-sm text-red-400">
-            {erro}
-          </p>
-        )}
+      </div>
+      <div>
+        <p className={label}>Serviços inclusos</p>
+        <SeletorServicos valor={inclusos} onChange={setInclusos} catalogo={servicos} />
+      </div>
+      <div className="flex items-center gap-3">
+        <label htmlFor="pl-cor" className="text-sm font-medium text-neutral-300">
+          Cor do plano
+        </label>
+        <input
+          id="pl-cor"
+          type="color"
+          value={cor}
+          onChange={(e) => setCor(e.target.value)}
+          className="h-12 w-16 cursor-pointer rounded-xl border border-white/10 bg-cout-black p-1"
+        />
+        <span className="font-mono text-sm text-neutral-400">{cor.toUpperCase()}</span>
+      </div>
+      <Interruptor
+        ligado={ativo}
+        onChange={setAtivo}
+        rotulo={ativo ? 'Plano ativo' : 'Plano inativo'}
+        descricao={ativo ? 'Aparece no site e aceita novas assinaturas.' : 'Some do site; assinantes atuais continuam.'}
+      />
+      {erro && (
+        <p role="alert" className="text-sm text-red-400">
+          {erro}
+        </p>
+      )}
+      <div className="sticky bottom-0 -mx-5 bg-cout-graphite px-5 pt-2 pb-1">
         <button type="submit" disabled={ocupado} aria-busy={ocupado} className={btnPrimary}>
-          <Save className="size-5" aria-hidden /> {ocupado ? 'Salvando…' : 'Salvar configurações'}
+          <Save className="size-5" aria-hidden /> {ocupado ? 'Salvando…' : 'Salvar plano'}
         </button>
-      </form>
-    </section>
+      </div>
+    </form>
   );
 }

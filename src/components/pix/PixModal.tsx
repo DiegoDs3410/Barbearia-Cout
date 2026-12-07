@@ -1,11 +1,11 @@
 'use client';
 
-import { AlertCircle, MessageCircle, ShieldCheck } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import { AlertCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { CopyButton } from '@/components/ui/CopyButton';
+import { PixPagamento } from '@/components/pix/PixPagamento';
 import { Sheet } from '@/components/ui/Sheet';
-import { btnPrimary, btnSecondary, input, label } from '@/components/ui/styles';
+import { btnPrimary, input, label } from '@/components/ui/styles';
+import { useDadosPublicos } from '@/components/useDadosPublicos';
 import { formatarBRL } from '@/lib/money';
 import { mascararTelefone, whatsappValido } from '@/lib/phone';
 import { contratarPlanoAction, type ContratacaoPublica } from '@/app/actions/publico';
@@ -22,6 +22,7 @@ export function PixModal({ plano, onClose }: { plano: Plano | null; onClose: () 
 }
 
 function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
+  const publicos = useDadosPublicos();
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
   const [erro, setErro] = useState<string | null>(null);
@@ -84,6 +85,7 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
               onChange={(e) => setNome(e.target.value)}
               autoComplete="name"
               placeholder="Nome e sobrenome"
+              maxLength={80}
             />
           </div>
           <div>
@@ -125,33 +127,12 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
         <li>3. Seu plano é liberado assim que o barbeiro confirmar.</li>
       </ol>
 
-      <div className="mx-auto mb-5 w-fit rounded-2xl bg-white p-4">
-        <QRCodeSVG
-          value={resultado.pixPayload}
-          size={208}
-          level="M"
-          title={`QR Code Pix de ${formatarBRL(valor)}`}
-        />
-      </div>
-
-      <div className="space-y-3">
-        <CopyButton texto={resultado.pixPayload} rotulo="Copiar Código Pix (Copia e Cola)" />
-        <a href={resultado.linkComprovante} target="_blank" rel="noopener noreferrer" className={`${btnSecondary} px-3 text-[15px] whitespace-nowrap`}>
-          <MessageCircle className="size-5 shrink-0" aria-hidden /> Enviar Comprovante no WhatsApp
-        </a>
-      </div>
-
-      <details className="mt-5 text-sm text-neutral-400">
-        <summary className="flex min-h-11 cursor-pointer items-center">Ver código Pix</summary>
-        <p className="mt-1 rounded-xl bg-cout-black p-3 font-mono text-xs break-all text-neutral-300 select-all">
-          {resultado.pixPayload}
-        </p>
-      </details>
-
-      <p className="mt-4 flex items-start gap-2 text-xs text-neutral-500">
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-cout-gold" aria-hidden />
-        Confira se o recebedor é BARBEARIA COUT antes de confirmar o pagamento.
-      </p>
+      <PixPagamento
+        pixPayload={resultado.pixPayload}
+        linkComprovante={resultado.linkComprovante}
+        valorCentavos={valor}
+        recebedor={publicos.estado === 'ok' ? publicos.dados.nome : undefined}
+      />
 
       <button type="button" onClick={onClose} className="mt-4 flex min-h-11 w-full items-center justify-center text-sm text-neutral-400 hover:text-white">
         Fechar

@@ -4,8 +4,8 @@ import { CalendarDays, CheckCircle2, MessageCircle, XCircle } from 'lucide-react
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatarData, hojeNaBarbearia, somarDias } from '@/lib/datetime';
 import { linkWhatsapp } from '@/lib/whatsapp';
-import { NOMES_SERVICOS } from '@/lib/plans';
-import type { Resultado, ServicoBase } from '@/types/models';
+import { servicosIndividuais } from '@/lib/plans';
+import type { Resultado, ServicoAvulso, ServicoBase } from '@/types/models';
 
 /* ------------------------------------------------------------------ */
 /* Contexto do painel: força releitura do banco + toast                */
@@ -287,37 +287,122 @@ export function Vazio({ children }: { children: ReactNode }) {
   );
 }
 
-const SERVICOS_BASE: ServicoBase[] = ['CABELO', 'BARBA', 'SOBRANCELHA'];
-
-/** Botões grandes para escolher serviços base (multi-seleção). */
+/**
+ * Botões grandes para escolher serviços base (multi-seleção), vindos do
+ * catálogo: individuais ativos + os já selecionados (mesmo se desativados).
+ */
 export function SeletorServicos({
   valor,
   onChange,
+  catalogo,
 }: {
   valor: ServicoBase[];
   onChange: (s: ServicoBase[]) => void;
+  catalogo: readonly ServicoAvulso[];
 }) {
+  const opcoes = servicosIndividuais(catalogo).filter((s) => s.ativo || valor.includes(s.componentes[0]));
+  const ordem = opcoes.map((s) => s.componentes[0]);
   return (
-    <div className="grid grid-cols-3 gap-2">
-      {SERVICOS_BASE.map((s) => {
+    <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
+      {opcoes.map((item) => {
+        const s = item.componentes[0];
         const ativo = valor.includes(s);
         return (
           <button
             key={s}
             type="button"
             aria-pressed={ativo}
-            onClick={() =>
-              onChange(ativo ? valor.filter((x) => x !== s) : SERVICOS_BASE.filter((x) => x === s || valor.includes(x)))
-            }
-            className={`h-12 rounded-xl border text-sm font-semibold transition ${
+            onClick={() => onChange(ativo ? valor.filter((x) => x !== s) : ordem.filter((x) => x === s || valor.includes(x)))}
+            className={`min-h-12 rounded-xl border px-2 py-1 text-sm leading-tight font-semibold break-words transition ${
               ativo ? 'border-cout-gold bg-cout-gold/15 text-cout-gold' : 'border-white/10 bg-cout-black text-neutral-300'
             }`}
           >
-            {NOMES_SERVICOS[s]}
+            {item.nome}
           </button>
         );
       })}
     </div>
+  );
+}
+
+/** "90,00" | "90.00" | "90" | "R$ 1.234,50" → centavos (ou null se inválido). */
+export function paraCentavos(texto: string): number | null {
+  let t = texto.replace(/[^\d,.]/g, '');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100);
+}
+
+/** 9000 → "90,00" (para preencher campos de preço). */
+export const centavosParaTexto = (centavos: number) => (centavos / 100).toFixed(2).replace('.', ',');
+
+/** Campo de preço em R$ (teclado numérico, fonte 16px). */
+export function CampoPreco({
+  id,
+  rotulo,
+  valor,
+  onChange,
+}: {
+  id: string;
+  rotulo: string;
+  valor: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="mb-2 block text-sm font-medium text-neutral-300">
+        {rotulo}
+      </label>
+      <div className="relative">
+        <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-base text-neutral-500">R$</span>
+        <input
+          id={id}
+          className="h-14 w-full rounded-xl border border-white/10 bg-cout-black pr-4 pl-12 text-base text-neutral-100 focus:border-cout-gold focus:outline-none"
+          inputMode="decimal"
+          value={valor}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="0,00"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Interruptor grande (ativo/inativo) — alvo de toque ≥ 44px. */
+export function Interruptor({
+  ligado,
+  onChange,
+  rotulo,
+  descricao,
+}: {
+  ligado: boolean;
+  onChange: (v: boolean) => void;
+  rotulo: string;
+  descricao?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={ligado}
+      onClick={() => onChange(!ligado)}
+      className="flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-cout-black px-4 py-2 text-left"
+    >
+      <span className="min-w-0">
+        <span className="block font-semibold text-neutral-100">{rotulo}</span>
+        {descricao && <span className="block text-xs text-neutral-400">{descricao}</span>}
+      </span>
+      <span
+        aria-hidden
+        className={`relative h-7 w-12 shrink-0 rounded-full transition ${ligado ? 'bg-cout-gold' : 'bg-white/15'}`}
+      >
+        <span
+          className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${ligado ? 'left-[calc(100%-1.625rem)]' : 'left-0.5'}`}
+        />
+      </span>
+    </button>
   );
 }
 

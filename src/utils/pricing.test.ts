@@ -58,3 +58,41 @@ describe('calcularPreco', () => {
     expect(r.assinaturaId).toBeUndefined();
   });
 });
+
+describe('limite semanal do plano', () => {
+  it('com 1 uso na semana, o plano não é usado e o motivo é informado', () => {
+    const a = assinatura({ planoId: 'OURO' });
+    const r = calcularPreco({ servicos: ['CABELO'], catalogo, assinatura: a, plano: getPlano('OURO'), agora: AGORA, usosPlanoNaSemana: 1 });
+    expect(r).toMatchObject({ valorCentavos: 3500, motivoSemPlano: 'LIMITE_SEMANAL' });
+    expect(r.assinaturaId).toBeUndefined();
+  });
+
+  it('sem uso na semana → plano normal', () => {
+    const r = calcularPreco({ servicos: ['CABELO'], catalogo, assinatura: assinatura(), plano: getPlano('BRONZE'), agora: AGORA, usosPlanoNaSemana: 0 });
+    expect(r).toMatchObject({ valorCentavos: 0, assinaturaId: 'a1' });
+  });
+
+  it('assinatura ativa sem crédito informa o motivo', () => {
+    const r = calcularPreco({ servicos: ['CABELO'], catalogo, assinatura: assinatura({ creditosRestantes: 0 }), plano: getPlano('BRONZE'), agora: AGORA });
+    expect(r.motivoSemPlano).toBe('SEM_CREDITO');
+  });
+});
+
+describe('serviços criados no admin', () => {
+  const comPigmentacao = [
+    ...catalogo,
+    { id: 'pigmentacao', nome: 'Pigmentação', componentes: ['PIGMENTACAO'], precoCentavos: 4000, duracaoMin: 30, ativo: true },
+  ];
+
+  it('código novo entra no preço avulso e no plano que o inclui', () => {
+    expect(precoAvulso(['CABELO', 'PIGMENTACAO'], comPigmentacao)).toBe(7500);
+    const plano = { ...getPlano('BRONZE'), id: 'PREMIUM', servicos: ['CABELO', 'PIGMENTACAO'] };
+    const r = calcularPreco({ servicos: ['CABELO', 'PIGMENTACAO'], catalogo: comPigmentacao, assinatura: assinatura({ planoId: 'PREMIUM' }), plano, agora: AGORA });
+    expect(r).toMatchObject({ valorCentavos: 0, assinaturaId: 'a1' });
+  });
+
+  it('serviço inativo não tem preço avulso', () => {
+    const inativo = comPigmentacao.map((s) => (s.id === 'pigmentacao' ? { ...s, ativo: false } : s));
+    expect(() => precoAvulso(['PIGMENTACAO'], inativo)).toThrow(/indisponível/);
+  });
+});

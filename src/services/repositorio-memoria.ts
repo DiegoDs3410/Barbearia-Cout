@@ -9,10 +9,12 @@ import type {
   ClienteFixo,
   Configuracoes,
   FixoExcecao,
+  HorarioExtra,
   Plano,
   ServicoAvulso,
 } from '@/types/models';
-import type { Periodo, Repositorio } from './repositorio';
+import { semanaDe } from '@/lib/datetime';
+import type { ContextoTrava, OpcoesTrava, Periodo, Repositorio } from './repositorio';
 
 const clone = <T,>(v: T): T => structuredClone(v);
 const noPeriodo = (data: string, p?: Periodo) => !p || (data >= p.de && data <= p.ate);
@@ -29,7 +31,27 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
   let fixos: ClienteFixo[] = [];
   let excecoes: FixoExcecao[] = [];
   let bloqueios: Bloqueio[] = [];
-  const agendamentos: Agendamento[] = [];
+  let agendamentos: Agendamento[] = [];
+  let extras: HorarioExtra[] = [];
+
+  /** Mesmo contexto que o repositório Prisma relê dentro da trava. */
+  const contexto = (data: string, opcoes?: OpcoesTrava, excluirId?: string): ContextoTrava => {
+    const semana = opcoes?.semana ?? semanaDe(data);
+    return {
+      agendamentosDaData: clone(agendamentos.filter((a) => a.data === data && a.id !== excluirId)),
+      usosDoPlanoNaSemana: opcoes?.assinaturaId
+        ? clone(
+            agendamentos.filter(
+              (a) => a.assinaturaId === opcoes.assinaturaId && a.id !== excluirId && noPeriodo(a.data, semana),
+            ),
+          )
+        : [],
+    };
+  };
+  const devolverCredito = (ag: Agendamento) => {
+    const a = ag.assinaturaId ? assinaturas.find((x) => x.id === ag.assinaturaId) : undefined;
+    if (a && ag.creditoConsumido) a.creditosRestantes += 1;
+  };
 
   const achar = <T extends { id: string }>(lista: T[], alvo: string, nome: string): T => {
     const item = lista.find((x) => x.id === alvo);
@@ -63,6 +85,12 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
     },
     async atualizarPrecoPlano(planoId, preco) {
       achar(planos, planoId, 'Plano').precoCentavos = preco;
+    },
+    async salvarPlano(p) {
+      const idx = planos.findIndex((x) => x.id === p.id);
+      if (idx >= 0) planos[idx] = clone(p);
+      else planos.push(clone(p));
+      return clone(p);
     },
 
     async listarAssinaturas(filtro) {
@@ -147,6 +175,22 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
       bloqueios = bloqueios.filter((b) => b.id !== alvo);
     },
 
+    async listarHorariosExtras(periodo) {
+      return clone(
+        extras.filter((e) => noPeriodo(e.data, periodo)).sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora)),
+      );
+    },
+    async inserirHorarioExtra(data, hora) {
+      const ja = extras.find((e) => e.data === data && e.hora === hora);
+      if (ja) return clone(ja);
+      const novo: HorarioExtra = { id: id(), data, hora };
+      extras.push(novo);
+      return clone(novo);
+    },
+    async removerHorarioExtra(alvo) {
+      extras = extras.filter((e) => e.id !== alvo);
+    },
+
     async listarAgendamentos(filtro) {
       return clone(
         agendamentos.filter(
@@ -162,17 +206,43 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
       const a = agendamentos.find((x) => x.id === alvo);
       return a ? clone(a) : null;
     },
-    async inserirAgendamentoComTrava(dados, validar) {
-      validar(clone(agendamentos.filter((a) => a.data === dados.data)));
+    async inserirAgendamentoComTrava(dados, validar, opcoes) {
+      validar(contexto(dados.data, opcoes));
       const novo: Agendamento = { ...clone(dados), id: id(), criadoEm: agoraISO() };
       agendamentos.push(novo);
       return clone(novo);
+    },
+    async atualizarAgendamentoComTrava(alvo, dataAlvo, montar, opcoes) {
+      const ctx = contexto(dataAlvo, opcoes, alvo);
+      const a = achar(agendamentos, alvo, 'Agendamento');
+      const { parcial, devolverCredito: devolver } = montar(clone(a), ctx);
+      if (devolver) devolverCredito(a);
+      Object.assign(a, clone(parcial));
+      for (const k of ['assinaturaId', 'expiraEm', 'pagamentoConfirmadoEm'] as const) {
+        if (k in parcial && parcial[k] === undefined) delete a[k];
+      }
+      return clone(a);
+    },
+    async removerAgendamento(alvo) {
+      const a = achar(agendamentos, alvo, 'Agendamento');
+      devolverCredito(a);
+      agendamentos = agendamentos.filter((x) => x.id !== alvo);
+      return clone(a);
+    },
+    async expirarPagamentosPendentes(agora) {
+      for (const a of agendamentos) {
+        if (a.status === 'PENDENTE_PAGAMENTO' && a.expiraEm && Date.parse(a.expiraEm) <= agora.getTime()) {
+          a.status = 'EXPIRADO';
+        }
+      }
     },
     async atualizarAgendamentoSeStatus(alvo, statusEsperado, parcial) {
       const a = achar(agendamentos, alvo, 'Agendamento');
       if (a.status !== statusEsperado) return null;
       Object.assign(a, clone(parcial));
-      if ('assinaturaId' in parcial && parcial.assinaturaId === undefined) delete a.assinaturaId;
+      for (const k of ['assinaturaId', 'expiraEm', 'pagamentoConfirmadoEm'] as const) {
+        if (k in parcial && parcial[k] === undefined) delete a[k];
+      }
       return clone(a);
     },
     async concluirComCredito(agendamentoId, assinaturaId, agora) {

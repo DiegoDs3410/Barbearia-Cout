@@ -11,6 +11,7 @@ import {
   MessageCircle,
   Phone,
   Scissors,
+  TriangleAlert,
   User,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -25,18 +26,17 @@ import {
 import { AssinanteBadge } from '@/components/agenda/AssinanteBadge';
 import { DayPicker, type DiaOpcao } from '@/components/agenda/DayPicker';
 import { SlotGrid } from '@/components/agenda/SlotGrid';
+import { PixPagamento } from '@/components/pix/PixPagamento';
 import { btnPrimary, btnSecondary, card, input, label } from '@/components/ui/styles';
 import { useDadosPublicos } from '@/components/useDadosPublicos';
-import { BARBEARIA } from '@/lib/config';
 import { formatarDataExtenso } from '@/lib/datetime';
 import { formatarBRL } from '@/lib/money';
 import { formatarWhatsapp, mascararTelefone, whatsappValido } from '@/lib/phone';
-import { descreverServicos, NOMES_SERVICOS } from '@/lib/plans';
+import { descreverServicos, servicosIndividuais } from '@/lib/plans';
 import { linkWhatsappBarbearia } from '@/lib/whatsapp';
-import type { DiaDisponivel, InfoAssinante } from '@/services/agenda';
-import type { Agendamento, Resultado, ServicoBase } from '@/types/models';
+import type { DiaDisponivel, InfoAssinante, PagamentoPix } from '@/services/agenda';
+import type { Agendamento, Resultado, ServicoAvulso, ServicoBase } from '@/types/models';
 
-const SERVICOS_BASE: ServicoBase[] = ['CABELO', 'BARBA', 'SOBRANCELHA'];
 const DIAS_A_FRENTE = 21;
 const PASSOS = ['WhatsApp', 'Serviços', 'Horário', 'Confirmar'] as const;
 const ERRO_CONEXAO = 'Sem conexão com o servidor. Verifique a internet e tente de novo.';
@@ -73,40 +73,50 @@ export function AgendarFlow() {
   const [nome, setNome] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
-  const [confirmado, setConfirmado] = useState<{ ag: Agendamento; planoNome?: string } | null>(null);
+  const [confirmado, setConfirmado] = useState<{
+    ag: Agendamento;
+    pagamento: PagamentoPix | null;
+    planoNome?: string;
+  } | null>(null);
   /** Muda para forçar nova leitura dos horários (ex.: horário tomado por outra pessoa). */
   const [rodada, setRodada] = useState(0);
 
   const telefoneOk = whatsappValido(telefone);
   const chaveServicos = servicos.join('+');
+  const catalogo = publicos.estado === 'ok' ? publicos.dados.servicos : [];
+  const individuais = servicosIndividuais(catalogo);
 
   // Leituras no servidor (preço, crédito e vagas nunca são calculados no navegador).
   const assinanteQ = useConsulta<InfoAssinante | null>(telefoneOk ? telefone : null, () =>
     consultarAssinanteAction(telefone),
   );
-  const cotacaoQ = useConsulta<Cotacao>(
-    telefoneOk && servicos.length ? `${telefone}|${chaveServicos}` : null,
-    () => cotarAction({ whatsapp: telefone, servicos }),
-  );
   const vagasQ = useConsulta<DiaDisponivel[]>(
     passo >= 3 && servicos.length ? `${chaveServicos}|${rodada}` : null,
     () => disponibilidadeAction({ servicos, dias: DIAS_A_FRENTE }),
+  );
+  const vagas = vagasQ.dados;
+  // Ao entrar no passo 3, seleciona o primeiro dia com vaga.
+  const dataEfetiva = data || vagas?.find((d) => d.horarios.length > 0)?.data || '';
+  // Com a data escolhida, a cotação aplica a trava de 1 atendimento do plano por semana.
+  const dataCotacao = passo >= 3 ? dataEfetiva : '';
+  const cotacaoQ = useConsulta<Cotacao>(
+    telefoneOk && servicos.length ? `${telefone}|${chaveServicos}|${dataCotacao}` : null,
+    () => cotarAction({ whatsapp: telefone, servicos, data: dataCotacao || undefined }),
   );
 
   const assinante = assinanteQ.dados;
   const cotacao = cotacaoQ.dados?.preco ?? null;
   const duracao = cotacaoQ.dados?.duracaoMin ?? 0;
-  const vagas = vagasQ.dados;
-  const catalogo = publicos.estado === 'ok' ? publicos.dados.servicos : [];
   const turnos = publicos.estado === 'ok' ? publicos.dados.turnos : [];
   const whatsappOficial = publicos.estado === 'ok' ? publicos.dados.whatsappOficial : undefined;
-
-  // Ao entrar no passo 3, seleciona o primeiro dia com vaga.
-  const dataEfetiva = data || vagas?.find((d) => d.horarios.length > 0)?.data || '';
+  const nomeBarbearia = publicos.estado === 'ok' ? publicos.dados.nome : '';
+  const reservaMin = publicos.estado === 'ok' ? publicos.dados.reservaPagamentoMin : 30;
   const dias: DiaOpcao[] = (vagas ?? []).map((d) => ({ data: d.data, fechado: d.fechado, vagas: d.horarios.length }));
   const horarios = vagas?.find((d) => d.data === dataEfetiva)?.horarios ?? [];
 
   const usaPlano = !!cotacao?.assinaturaId;
+  const limiteSemanal = cotacao?.motivoSemPlano === 'LIMITE_SEMANAL';
+  const pagaPix = !!cotacao && cotacao.valorCentavos > 0;
 
   /* ---------------- ações ---------------- */
 
@@ -118,7 +128,8 @@ export function AgendarFlow() {
 
   function alternarServico(s: ServicoBase) {
     setHora('');
-    setServicos((atual) => (atual.includes(s) ? atual.filter((x) => x !== s) : SERVICOS_BASE.filter((x) => x === s || atual.includes(x))));
+    const ordem = individuais.map((i) => i.componentes[0]);
+    setServicos((atual) => (atual.includes(s) ? atual.filter((x) => x !== s) : ordem.filter((x) => x === s || atual.includes(x))));
   }
 
   function avancar() {
@@ -147,11 +158,12 @@ export function AgendarFlow() {
     try {
       const r = await agendarAction({ data: dataEfetiva, hora, nome, whatsapp: telefone, servicos });
       if (r.ok) {
-        setConfirmado({ ag: r.dados, planoNome: r.dados.assinaturaId ? assinante?.planoNome : undefined });
+        const ag = r.dados.agendamento;
+        setConfirmado({ ag, pagamento: r.dados.pagamento, planoNome: ag.assinaturaId ? assinante?.planoNome : undefined });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
-      if (/disponível/i.test(r.erro)) {
+      if (/disponível|por semana/i.test(r.erro)) {
         setHora('');
         setRodada((n) => n + 1);
         setPasso(3);
@@ -181,7 +193,20 @@ export function AgendarFlow() {
   }
 
   if (confirmado) {
-    return <Sucesso ag={confirmado.ag} planoNome={confirmado.planoNome} whatsappOficial={whatsappOficial} />;
+    if (confirmado.pagamento) {
+      return (
+        <AguardandoPagamento ag={confirmado.ag} pagamento={confirmado.pagamento} catalogo={catalogo} nomeBarbearia={nomeBarbearia} />
+      );
+    }
+    return (
+      <Sucesso
+        ag={confirmado.ag}
+        planoNome={confirmado.planoNome}
+        whatsappOficial={whatsappOficial}
+        catalogo={catalogo}
+        nomeBarbearia={nomeBarbearia}
+      />
+    );
   }
 
   const podeAvancar =
@@ -274,9 +299,8 @@ export function AgendarFlow() {
           {assinante && <AssinanteBadge info={assinante} compacto />}
 
           <div className="space-y-3">
-            {SERVICOS_BASE.map((s) => {
-              const item = catalogo.find((c) => c.componentes.length === 1 && c.componentes[0] === s);
-              if (!item) return null;
+            {individuais.map((item) => {
+              const s = item.componentes[0];
               const ativo = servicos.includes(s);
               const incluso = !!assinante && assinante.servicosPlano.includes(s) && assinante.creditosRestantes > 0;
               return (
@@ -297,19 +321,20 @@ export function AgendarFlow() {
                   >
                     {ativo && <Check className="size-4" aria-hidden />}
                   </span>
-                  <span className="flex-1">
-                    <span className="block font-semibold text-neutral-100">{NOMES_SERVICOS[s]}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold break-words text-neutral-100">{item.nome}</span>
+                    {item.descricao && <span className="block text-xs break-words text-neutral-400">{item.descricao}</span>}
                     <span className="block text-xs text-neutral-500">{item.duracaoMin} min</span>
                   </span>
                   {incluso ? (
                     <span
-                      className="rounded-full px-2.5 py-1 text-xs font-semibold text-black"
+                      className="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold text-black"
                       style={{ backgroundColor: assinante!.cor }}
                     >
                       No plano
                     </span>
                   ) : (
-                    <span className="font-semibold text-neutral-200">{formatarBRL(item.precoCentavos)}</span>
+                    <span className="shrink-0 font-semibold text-neutral-200">{formatarBRL(item.precoCentavos)}</span>
                   )}
                 </button>
               );
@@ -325,18 +350,18 @@ export function AgendarFlow() {
             <div className={`${card} p-4`} aria-live="polite">
               {usaPlano && cotacao.inclusos.length > 0 && (
                 <p className="flex justify-between gap-3 text-sm text-neutral-300">
-                  <span>Coberto pelo plano: {descreverServicos(cotacao.inclusos)}</span>
+                  <span>Coberto pelo plano: {descreverServicos(cotacao.inclusos, catalogo)}</span>
                   <span className="text-neutral-500">{formatarBRL(0)}</span>
                 </p>
               )}
               {usaPlano && cotacao.cobrados.length > 0 && (
                 <p className="mt-1 flex justify-between gap-3 text-sm text-neutral-300">
-                  <span>Extra: {descreverServicos(cotacao.cobrados)}</span>
+                  <span>Extra: {descreverServicos(cotacao.cobrados, catalogo)}</span>
                   <span>{formatarBRL(cotacao.valorCentavos)}</span>
                 </p>
               )}
               {!usaPlano && cotacao.cobrados.length > 1 && (
-                <p className="text-sm text-neutral-400">{descreverServicos(cotacao.cobrados)}</p>
+                <p className="text-sm text-neutral-400">{descreverServicos(cotacao.cobrados, catalogo)}</p>
               )}
               <div className={`flex items-end justify-between ${usaPlano || cotacao.cobrados.length > 1 ? 'mt-3 border-t border-white/5 pt-3' : ''}`}>
                 <div>
@@ -351,7 +376,8 @@ export function AgendarFlow() {
               </div>
               {usaPlano && (
                 <p className="mt-2 text-xs text-neutral-500">
-                  Usa 1 crédito do plano, descontado só quando o atendimento for concluído.
+                  Usa 1 crédito do plano, descontado só quando o atendimento for concluído. Limite:{' '}
+                  {assinante?.limiteSemanal ?? 1} atendimento por semana (seg a dom).
                 </p>
               )}
             </div>
@@ -365,9 +391,10 @@ export function AgendarFlow() {
           <div>
             <h1 className="text-2xl font-bold">Escolha o dia e horário</h1>
             <p className="mt-1 text-sm text-neutral-400">
-              Mostrando apenas horários livres para {descreverServicos(servicos).toLowerCase()} ({duracao} min).
+              Mostrando apenas horários livres para {descreverServicos(servicos, catalogo).toLowerCase()} ({duracao} min).
             </p>
           </div>
+          {limiteSemanal && <AvisoLimiteSemanal />}
           {vagasQ.erro && (
             <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm text-red-300">
               {vagasQ.erro}{' '}
@@ -442,7 +469,7 @@ export function AgendarFlow() {
               {hora} <span className="text-neutral-500">({duracao} min)</span>
             </Linha>
             <Linha icone={<Scissors className="size-5" aria-hidden />} termo="Serviços">
-              {descreverServicos(servicos)}
+              {descreverServicos(servicos, catalogo)}
             </Linha>
             <Linha icone={<Phone className="size-5" aria-hidden />} termo="WhatsApp">
               {formatarWhatsapp(telefone)}
@@ -460,7 +487,18 @@ export function AgendarFlow() {
               </dd>
             </div>
           </dl>
-          <p className="text-xs text-neutral-500">Pagamento dos serviços avulsos no local.</p>
+          {limiteSemanal && <AvisoLimiteSemanal />}
+          {pagaPix ? (
+            <p className="flex items-start gap-2 rounded-xl border border-cout-gold/30 bg-cout-gold/5 p-3 text-sm text-neutral-300">
+              <Clock className="mt-0.5 size-4 shrink-0 text-cout-gold" aria-hidden />
+              <span>
+                Na próxima tela você paga com Pix. O horário fica reservado por {reservaMin} minutos e é confirmado
+                assim que o pagamento for conferido.
+              </span>
+            </p>
+          ) : (
+            <p className="text-xs text-neutral-500">Coberto pelo plano — não há nada a pagar.</p>
+          )}
         </section>
       )}
 
@@ -487,7 +525,7 @@ export function AgendarFlow() {
             ) : passo === 4 ? (
               <>
                 <CalendarCheck className="hidden size-5 min-[400px]:block" aria-hidden />
-                <span className="whitespace-nowrap">Confirmar agendamento</span>
+                <span className="text-center leading-tight">{pagaPix ? 'Reservar e pagar com Pix' : 'Confirmar agendamento'}</span>
               </>
             ) : (
               'Continuar'
@@ -511,13 +549,102 @@ function Linha({ icone, termo, children }: { icone: React.ReactNode; termo: stri
   );
 }
 
-function Sucesso({ ag, planoNome, whatsappOficial }: { ag: Agendamento; planoNome?: string; whatsappOficial?: string }) {
+function AvisoLimiteSemanal() {
+  return (
+    <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
+      <span>
+        Seu plano permite 1 atendimento por semana (segunda a domingo) e você já tem um nesta semana. Escolha um dia
+        de outra semana para usar o plano, ou siga como avulso pagando o valor abaixo.
+      </span>
+    </p>
+  );
+}
+
+function horaDe(iso: string): string {
+  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(iso));
+}
+
+/** Avulso reservado: Pix + comprovante. Só vira "agendado" quando o barbeiro confirmar. */
+function AguardandoPagamento({
+  ag,
+  pagamento,
+  catalogo,
+  nomeBarbearia,
+}: {
+  ag: Agendamento;
+  pagamento: PagamentoPix;
+  catalogo: ServicoAvulso[];
+  nomeBarbearia: string;
+}) {
+  const ate = horaDe(pagamento.expiraEm);
+  return (
+    <div className="mx-auto w-full max-w-md pb-8">
+      <div className="text-center">
+        <div className="mx-auto flex size-16 items-center justify-center rounded-full bg-amber-500/15 text-amber-300">
+          <Clock className="size-8" aria-hidden />
+        </div>
+        <h1 className="mt-4 text-2xl font-bold">Falta pouco! Pague o Pix</h1>
+        <p className="mt-2 text-sm text-neutral-400">
+          Seu horário está <strong className="text-neutral-200">reservado até {ate}</strong>. Ele só fica garantido
+          depois que o pagamento for confirmado.
+        </p>
+      </div>
+
+      <div className={`${card} mt-5 flex items-center justify-between gap-3 p-4`}>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-neutral-100 first-letter:uppercase">{formatarDataExtenso(ag.data)}</p>
+          <p className="text-2xl font-extrabold text-cout-gold tabular-nums">{ag.hora}</p>
+          <p className="text-xs break-words text-neutral-400">{descreverServicos(ag.servicos, catalogo)}</p>
+        </div>
+        <div className="shrink-0 text-right">
+          <p className="text-xs text-neutral-500">Valor</p>
+          <p className="text-xl font-bold text-neutral-100">{formatarBRL(pagamento.valorCentavos)}</p>
+        </div>
+      </div>
+
+      <ol className="my-5 space-y-1 text-sm text-neutral-300">
+        <li>1. Pague pelo app do seu banco (QR Code ou Copia e Cola).</li>
+        <li>2. Envie o comprovante no WhatsApp.</li>
+        <li>3. Pronto: o barbeiro confirma e seu horário fica garantido.</li>
+      </ol>
+
+      <PixPagamento
+        pixPayload={pagamento.pixPayload}
+        linkComprovante={pagamento.linkComprovante}
+        valorCentavos={pagamento.valorCentavos}
+        recebedor={nomeBarbearia || undefined}
+      />
+
+      <p className="mt-4 text-xs text-neutral-500">
+        Se o pagamento não for confirmado até {ate}, o horário volta a ficar livre para outros clientes.
+      </p>
+      <Link href="/" className={`${btnSecondary} mt-5`}>
+        Voltar ao início
+      </Link>
+    </div>
+  );
+}
+
+function Sucesso({
+  ag,
+  planoNome,
+  whatsappOficial,
+  catalogo,
+  nomeBarbearia,
+}: {
+  ag: Agendamento;
+  planoNome?: string;
+  whatsappOficial?: string;
+  catalogo: ServicoAvulso[];
+  nomeBarbearia: string;
+}) {
   const mensagem =
-    `Olá! Acabei de agendar pelo site da ${BARBEARIA.nome}.\n` +
+    `Olá! Acabei de agendar pelo site da ${nomeBarbearia}.\n` +
     `Nome: ${ag.nome}\n` +
     `Data: ${formatarDataExtenso(ag.data)}\n` +
     `Horário: ${ag.hora}\n` +
-    `Serviços: ${descreverServicos(ag.servicos)}\n` +
+    `Serviços: ${descreverServicos(ag.servicos, catalogo)}\n` +
     `Valor: ${formatarBRL(ag.valorCentavos)}` +
     (planoNome ? ` (Plano ${planoNome})` : '') +
     `\nWhatsApp: ${formatarWhatsapp(ag.whatsapp)}`;
@@ -533,7 +660,7 @@ function Sucesso({ ag, planoNome, whatsappOficial }: { ag: Agendamento; planoNom
       <div className={`${card} mt-6 p-5 text-left`}>
         <p className="font-semibold text-neutral-100 first-letter:uppercase">{formatarDataExtenso(ag.data)}</p>
         <p className="text-3xl font-extrabold text-cout-gold tabular-nums">{ag.hora}</p>
-        <p className="mt-2 text-sm text-neutral-300">{descreverServicos(ag.servicos)}</p>
+        <p className="mt-2 text-sm break-words text-neutral-300">{descreverServicos(ag.servicos, catalogo)}</p>
         <p className="mt-1 text-sm text-neutral-400">
           {formatarBRL(ag.valorCentavos)}
           {planoNome ? ` · Plano ${planoNome}` : ''}
@@ -541,7 +668,8 @@ function Sucesso({ ag, planoNome, whatsappOficial }: { ag: Agendamento; planoNom
       </div>
 
       <div className="mt-6 space-y-3">
-        <a href={linkWhatsappBarbearia(mensagem, whatsappOficial)} target="_blank" rel="noopener noreferrer" className={btnPrimary}>
+        {/* WhatsApp abre o app/conversa: única navegação externa (nova aba). */}
+        <a href={linkWhatsappBarbearia(mensagem, whatsappOficial)} target="_blank" rel="noopener noreferrer" className={`${btnPrimary} px-3 text-center leading-tight`}>
           <MessageCircle className="size-5" aria-hidden /> Enviar confirmação no WhatsApp
         </a>
         <Link href="/" className={btnSecondary}>

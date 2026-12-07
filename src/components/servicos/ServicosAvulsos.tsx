@@ -32,12 +32,13 @@ export function ServicosAvulsos() {
               <Scissors className="size-5" aria-hidden />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="font-medium text-neutral-100">{s.nome}</p>
+              <p className="font-medium break-words text-neutral-100">{s.nome}</p>
+              {s.descricao && <p className="text-xs break-words text-neutral-400">{s.descricao}</p>}
               <p className="flex items-center gap-1 text-xs text-neutral-500">
                 <Clock className="size-3.5" aria-hidden /> {s.duracaoMin} min
               </p>
             </div>
-            <p className="font-semibold text-cout-gold">{formatarBRL(s.precoCentavos)}</p>
+            <p className="shrink-0 font-semibold text-cout-gold">{formatarBRL(s.precoCentavos)}</p>
           </li>
         ))}
         {publicos.estado === 'erro' && (

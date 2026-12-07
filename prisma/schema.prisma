@@ -14,19 +14,6 @@ datasource db {
   provider = "postgresql"
 }
 
-enum ServicoBase {
-  CABELO
-  BARBA
-  SOBRANCELHA
-}
-
-enum PlanoId {
-  BRONZE
-  PRATA
-  OURO
-  DIAMANTE
-}
-
 enum StatusAssinatura {
   PENDENTE
   ATIVA
@@ -36,6 +23,10 @@ enum StatusAssinatura {
 }
 
 enum StatusAgendamento {
+  /// Avulso aguardando o Pix: segura o horário até `expiraEm`.
+  PENDENTE_PAGAMENTO
+  /// Pix não confirmado dentro do prazo — horário liberado.
+  EXPIRADO
   AGENDADO
   CONCLUIDO
   CANCELADO
@@ -66,32 +57,43 @@ model Configuracao {
   grade                 Json
   duracaoSlotMin        Int      @default(45)
   antecedenciaMinimaMin Int      @default(60)
+  /// Nome exibido no site/mensagens. Nulo → BARBEARIA.nome (lib/config.ts).
+  nomeBarbearia         String?
+  /// Minutos que um agendamento avulso segura o horário aguardando o Pix.
+  reservaPagamentoMin   Int      @default(30)
   atualizadoEm          DateTime @updatedAt @db.Timestamptz(3)
 }
 
-/// Catálogo de serviços avulsos (pode ser combo de serviços base).
+/// Catálogo de serviços avulsos. Individual = 1 código em `componentes`;
+/// combo = vários códigos de serviços individuais.
 model Servico {
   /// Slug estável ("cabelo", "cabelo-barba"…)
-  id             String        @id
+  id             String   @id
   nome           String
-  componentes    ServicoBase[]
+  descricao      String?
+  /// Códigos dos serviços base ("CABELO", "BARBA", "PIGMENTACAO"…)
+  componentes    String[]
   duracaoMinutos Int
   /// Centavos
   preco          Int
-  ativo          Boolean       @default(true)
-  ordem          Int           @default(0)
+  ativo          Boolean  @default(true)
+  ordem          Int      @default(0)
 }
 
 model Plano {
-  id               String        @id @default(cuid())
-  slug             PlanoId       @unique
+  id               String       @id @default(cuid())
+  /// Código estável ("BRONZE", "OURO"…; novos planos geram o seu).
+  slug             String       @unique
   nome             String
+  descricao        String?
   /// Centavos
   preco            Int
   usosPorMes       Int
-  servicosInclusos ServicoBase[]
+  /// Códigos dos serviços cobertos.
+  servicosInclusos String[]
   cor              String
-  ordem            Int           @default(0)
+  ativo            Boolean      @default(true)
+  ordem            Int          @default(0)
   assinaturas      Assinatura[]
 }
 
@@ -100,7 +102,7 @@ model Assinatura {
   nomeCliente       String
   /// Normalizado: apenas dígitos, com DDI 55.
   whatsapp          String
-  planoId           PlanoId
+  planoId           String
   plano             Plano            @relation(fields: [planoId], references: [slug])
   /// Valor do Pix congelado na contratação (centavos).
   valor             Int
@@ -128,7 +130,7 @@ model ClienteFixo {
   diaSemana    Int
   /// "HH:mm"
   horario      String
-  servicos     ServicoBase[]
+  servicos     String[]
   ativo        Boolean            @default(true)
   criadoEm     DateTime           @default(now()) @db.Timestamptz(3)
   liberacoes   LiberacaoPontual[]
@@ -148,38 +150,55 @@ model LiberacaoPontual {
 }
 
 model BloqueioAgenda {
-  id        String       @id @default(cuid())
-  data      DateTime     @db.Date
-  tipo      TipoBloqueio
+  id       String       @id @default(cuid())
+  data     DateTime     @db.Date
+  tipo     TipoBloqueio
   /// Obrigatório quando tipo = TURNO.
-  turno     TurnoId?
+  turno    TurnoId?
   /// Obrigatório quando tipo = HORARIO (um ou mais slots "HH:mm").
-  horarios  String[]
-  motivo    String?
-  criadoEm  DateTime     @default(now()) @db.Timestamptz(3)
+  horarios String[]
+  motivo   String?
+  criadoEm DateTime     @default(now()) @db.Timestamptz(3)
 
   @@index([data])
 }
 
 model Agendamento {
-  id               String            @id @default(cuid())
-  nomeCliente      String
-  whatsapp         String
-  data             DateTime          @db.Date
+  id                    String            @id @default(cuid())
+  nomeCliente           String
+  whatsapp              String
+  data                  DateTime          @db.Date
   /// "HH:mm"
-  horario          String
+  horario               String
   /// Congelada na criação.
-  duracaoMinutos   Int
-  servicos         ServicoBase[]
-  /// Valor a pagar no local (centavos; 0 quando coberto pelo plano).
-  valorCobrado     Int
-  status           StatusAgendamento @default(AGENDADO)
-  assinaturaId     String?
-  assinatura       Assinatura?       @relation(fields: [assinaturaId], references: [id], onDelete: SetNull)
+  duracaoMinutos        Int
+  servicos              String[]
+  /// Valor do atendimento (centavos; 0 quando coberto pelo plano).
+  valorCobrado          Int
+  status                StatusAgendamento @default(AGENDADO)
+  assinaturaId          String?
+  assinatura            Assinatura?       @relation(fields: [assinaturaId], references: [id], onDelete: SetNull)
   /// true depois que o crédito foi descontado (ao concluir).
-  creditoConsumido Boolean           @default(false)
-  criadoEm         DateTime          @default(now()) @db.Timestamptz(3)
+  creditoConsumido      Boolean           @default(false)
+  /// Fim da reserva enquanto PENDENTE_PAGAMENTO.
+  expiraEm              DateTime?         @db.Timestamptz(3)
+  /// Quando o barbeiro confirmou o Pix.
+  pagamentoConfirmadoEm DateTime?         @db.Timestamptz(3)
+  criadoEm              DateTime          @default(now()) @db.Timestamptz(3)
 
   @@index([data, status])
   @@index([whatsapp])
+  @@index([assinaturaId, data])
+}
+
+/// Horário aberto só numa data (ex.: sábado 07:30 antes da abertura).
+model HorarioExtra {
+  id       String   @id @default(cuid())
+  data     DateTime @db.Date
+  /// "HH:mm"
+  horario  String
+  criadoEm DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([data, horario])
+  @@index([data])
 }

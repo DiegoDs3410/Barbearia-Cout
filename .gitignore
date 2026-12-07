@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -42,3 +43,6 @@ next-env.d.ts
 
 # prisma client gerado (npx prisma generate)
 /src/generated/
+
+# backups do banco (dados de clientes — nunca versionar)
+/backups/

@@ -9,9 +9,12 @@ import type { Resultado } from '@/types/models';
 
 export const zData = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida');
 export const zHora = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário inválido');
-export const zServicoBase = z.enum(['CABELO', 'BARBA', 'SOBRANCELHA']);
-export const zServicos = z.array(zServicoBase).min(1, 'Escolha ao menos um serviço').max(3);
-export const zPlanoId = z.enum(['BRONZE', 'PRATA', 'OURO', 'DIAMANTE']);
+/** Código de serviço/plano (validado de novo contra o catálogo no servidor). */
+const zCodigo = z.string().regex(/^[A-Z0-9_]{2,30}$/, 'Código inválido');
+export const zServicoBase = zCodigo;
+export const zServicos = z.array(zServicoBase).min(1, 'Escolha ao menos um serviço').max(10);
+export const zPlanoId = zCodigo;
+export const zCentavos = z.number().int().min(0).max(10_000_000);
 export const zId = z.string().min(1).max(64);
 export const zNome = z.string().trim().min(2, 'Informe o nome').max(80, 'Nome muito longo');
 export const zWhatsapp = z

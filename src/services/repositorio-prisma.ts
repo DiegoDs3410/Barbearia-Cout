@@ -12,6 +12,7 @@ import type {
   Prisma,
   Servico as ServicoDb,
 } from '@/generated/prisma/client';
+import { semanaDe } from '@/lib/datetime';
 import type { Turno } from '@/lib/config';
 import { getPrisma } from '@/lib/prisma';
 import type {
@@ -23,7 +24,15 @@ import type {
   Plano,
   ServicoAvulso,
 } from '@/types/models';
-import type { NovaAssinatura, NovoAgendamento, NovoClienteFixo, Periodo, Repositorio } from './repositorio';
+import type {
+  ContextoTrava,
+  NovaAssinatura,
+  NovoAgendamento,
+  NovoClienteFixo,
+  OpcoesTrava,
+  Periodo,
+  Repositorio,
+} from './repositorio';
 
 /* --------------------------- conversões --------------------------- */
 
@@ -38,6 +47,7 @@ function servicoDeDb(s: ServicoDb): ServicoAvulso {
   return {
     id: s.id,
     nome: s.nome,
+    descricao: s.descricao ?? undefined,
     componentes: s.componentes,
     precoCentavos: s.preco,
     duracaoMin: s.duracaoMinutos,
@@ -49,10 +59,12 @@ function planoDeDb(p: PlanoDb): Plano {
   return {
     id: p.slug,
     nome: p.nome,
+    descricao: p.descricao ?? undefined,
     precoCentavos: p.preco,
     servicos: p.servicosInclusos,
     creditosPorCiclo: p.usosPorMes,
     cor: p.cor,
+    ativo: p.ativo,
   };
 }
 
@@ -135,6 +147,8 @@ function agendamentoDeDb(a: AgendamentoDb): Agendamento {
     assinaturaId: a.assinaturaId ?? undefined,
     status: a.status,
     creditoConsumido: a.creditoConsumido,
+    expiraEm: isoOuUndef(a.expiraEm),
+    pagamentoConfirmadoEm: isoOuUndef(a.pagamentoConfirmadoEm),
     criadoEm: a.criadoEm.toISOString(),
   };
 }
@@ -151,7 +165,36 @@ function agendamentoParaDb(a: Partial<NovoAgendamento>): Prisma.AgendamentoUnche
   if ('assinaturaId' in a) d.assinaturaId = a.assinaturaId ?? null;
   if (a.status !== undefined) d.status = a.status;
   if (a.creditoConsumido !== undefined) d.creditoConsumido = a.creditoConsumido;
+  if ('expiraEm' in a) d.expiraEm = a.expiraEm ? new Date(a.expiraEm) : null;
+  if ('pagamentoConfirmadoEm' in a) d.pagamentoConfirmadoEm = a.pagamentoConfirmadoEm ? new Date(a.pagamentoConfirmadoEm) : null;
   return d;
+}
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * Travas exclusivas (liberadas no fim da transação): por data — duas reservas
+ * simultâneas no mesmo dia são serializadas — e por assinatura (limite semanal).
+ * Devolve o contexto relido dentro da trava.
+ */
+async function travarERelerContexto(
+  tx: Tx,
+  data: string,
+  opcoes: OpcoesTrava | undefined,
+  excluirId?: string,
+): Promise<ContextoTrava> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agenda:${data}`}))`;
+  const semId = excluirId ? { id: { not: excluirId } } : {};
+  const doDia = await tx.agendamento.findMany({ where: { data: paraDate(data), ...semId } });
+  let usos: AgendamentoDb[] = [];
+  if (opcoes?.assinaturaId) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`assinatura:${opcoes.assinaturaId}`}))`;
+    const semana = opcoes.semana ?? semanaDe(data);
+    usos = await tx.agendamento.findMany({
+      where: { assinaturaId: opcoes.assinaturaId, data: periodoWhere(semana), ...semId },
+    });
+  }
+  return { agendamentosDaData: doDia.map(agendamentoDeDb), usosDoPlanoNaSemana: usos.map(agendamentoDeDb) };
 }
 
 /* --------------------------- repositório --------------------------- */
@@ -167,16 +210,20 @@ export function criarRepositorioPrisma(): Repositorio {
       const c = await db.configuracao.findUnique({ where: { id: 1 } });
       if (!c) return null;
       return {
+        nomeBarbearia: c.nomeBarbearia ?? undefined,
         pixChave: c.chavePix,
         whatsappOficial: c.whatsappOficial ?? undefined,
         turnos: c.turnosPadrao as unknown as Turno[],
         grade: c.grade as unknown as GradeSemanal,
         duracaoSlotMin: c.duracaoSlotMin,
         antecedenciaMinimaMin: c.antecedenciaMinimaMin,
+        reservaPagamentoMin: c.reservaPagamentoMin,
       };
     },
     async gravarConfiguracoes(c) {
       const dados = {
+        nomeBarbearia: c.nomeBarbearia?.trim() || null,
+        reservaPagamentoMin: c.reservaPagamentoMin,
         chavePix: c.pixChave,
         whatsappOficial: c.whatsappOficial ?? null,
         turnosPadrao: c.turnos as unknown as Prisma.InputJsonValue,
@@ -193,12 +240,18 @@ export function criarRepositorioPrisma(): Repositorio {
     async salvarServico(s) {
       const dados = {
         nome: s.nome,
+        descricao: s.descricao?.trim() || null,
         componentes: s.componentes,
         preco: s.precoCentavos,
         duracaoMinutos: s.duracaoMin,
         ativo: s.ativo,
       };
-      return servicoDeDb(await db.servico.upsert({ where: { id: s.id }, create: { id: s.id, ...dados }, update: dados }));
+      const existe = await db.servico.findUnique({ where: { id: s.id }, select: { id: true } });
+      if (existe) return servicoDeDb(await db.servico.update({ where: { id: s.id }, data: dados }));
+      const ultimo = await db.servico.aggregate({ _max: { ordem: true } });
+      return servicoDeDb(
+        await db.servico.create({ data: { id: s.id, ...dados, ordem: (ultimo._max.ordem ?? -1) + 1 } }),
+      );
     },
     async removerServico(id) {
       await db.servico.delete({ where: { id } });
@@ -209,6 +262,21 @@ export function criarRepositorioPrisma(): Repositorio {
     },
     async atualizarPrecoPlano(id, preco) {
       await db.plano.update({ where: { slug: id }, data: { preco } });
+    },
+    async salvarPlano(p) {
+      const dados = {
+        nome: p.nome,
+        descricao: p.descricao?.trim() || null,
+        preco: p.precoCentavos,
+        usosPorMes: p.creditosPorCiclo,
+        servicosInclusos: p.servicos,
+        cor: p.cor,
+        ativo: p.ativo,
+      };
+      const existe = await db.plano.findUnique({ where: { slug: p.id }, select: { id: true } });
+      if (existe) return planoDeDb(await db.plano.update({ where: { slug: p.id }, data: dados }));
+      const ultimo = await db.plano.aggregate({ _max: { ordem: true } });
+      return planoDeDb(await db.plano.create({ data: { slug: p.id, ...dados, ordem: (ultimo._max.ordem ?? -1) + 1 } }));
     },
 
     async listarAssinaturas(filtro) {
@@ -309,6 +377,25 @@ export function criarRepositorioPrisma(): Repositorio {
       await db.bloqueioAgenda.delete({ where: { id } });
     },
 
+    async listarHorariosExtras(periodo) {
+      const linhas = await db.horarioExtra.findMany({
+        where: { data: periodoWhere(periodo) },
+        orderBy: [{ data: 'asc' }, { horario: 'asc' }],
+      });
+      return linhas.map((e) => ({ id: e.id, data: deDate(e.data), hora: e.horario }));
+    },
+    async inserirHorarioExtra(data, hora) {
+      const e = await db.horarioExtra.upsert({
+        where: { data_horario: { data: paraDate(data), horario: hora } },
+        create: { data: paraDate(data), horario: hora },
+        update: {},
+      });
+      return { id: e.id, data: deDate(e.data), hora: e.horario };
+    },
+    async removerHorarioExtra(id) {
+      await db.horarioExtra.delete({ where: { id } });
+    },
+
     async listarAgendamentos(filtro) {
       const linhas = await db.agendamento.findMany({
         where: {
@@ -324,13 +411,9 @@ export function criarRepositorioPrisma(): Repositorio {
       const a = await db.agendamento.findUnique({ where: { id } });
       return a ? agendamentoDeDb(a) : null;
     },
-    async inserirAgendamentoComTrava(dados, validar) {
+    async inserirAgendamentoComTrava(dados, validar, opcoes) {
       return db.$transaction(async (tx) => {
-        // Trava exclusiva por data (liberada no fim da transação): duas reservas
-        // simultâneas para o mesmo dia são serializadas.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agenda:${dados.data}`}))`;
-        const doDia = await tx.agendamento.findMany({ where: { data: paraDate(dados.data) } });
-        validar(doDia.map(agendamentoDeDb));
+        validar(await travarERelerContexto(tx, dados.data, opcoes));
         const novo = await tx.agendamento.create({
           data: {
             data: paraDate(dados.data),
@@ -343,10 +426,49 @@ export function criarRepositorioPrisma(): Repositorio {
             assinaturaId: dados.assinaturaId ?? null,
             status: dados.status,
             creditoConsumido: dados.creditoConsumido,
+            expiraEm: dados.expiraEm ? new Date(dados.expiraEm) : null,
+            pagamentoConfirmadoEm: dados.pagamentoConfirmadoEm ? new Date(dados.pagamentoConfirmadoEm) : null,
           },
         });
         return agendamentoDeDb(novo);
       }, OPCOES_TX);
+    },
+    async atualizarAgendamentoComTrava(id, dataAlvo, montar, opcoes) {
+      return db.$transaction(async (tx) => {
+        const ctx = await travarERelerContexto(tx, dataAlvo, opcoes, id);
+        // Relido depois da trava: o estado atual é o que vale.
+        const linha = await tx.agendamento.findUnique({ where: { id } });
+        if (!linha) throw new Error('Agendamento não encontrado');
+        const atual = agendamentoDeDb(linha);
+        const { parcial, devolverCredito } = montar(atual, ctx);
+        if (devolverCredito && atual.assinaturaId && atual.creditoConsumido) {
+          await tx.assinatura.update({
+            where: { id: atual.assinaturaId },
+            data: { creditosRestantes: { increment: 1 } },
+          });
+        }
+        return agendamentoDeDb(await tx.agendamento.update({ where: { id }, data: agendamentoParaDb(parcial) }));
+      }, OPCOES_TX);
+    },
+    async removerAgendamento(id) {
+      return db.$transaction(async (tx) => {
+        const linha = await tx.agendamento.findUnique({ where: { id } });
+        if (!linha) throw new Error('Agendamento não encontrado');
+        if (linha.creditoConsumido && linha.assinaturaId) {
+          await tx.assinatura.update({
+            where: { id: linha.assinaturaId },
+            data: { creditosRestantes: { increment: 1 } },
+          });
+        }
+        await tx.agendamento.delete({ where: { id } });
+        return agendamentoDeDb(linha);
+      }, OPCOES_TX);
+    },
+    async expirarPagamentosPendentes(agora) {
+      await db.agendamento.updateMany({
+        where: { status: 'PENDENTE_PAGAMENTO', expiraEm: { lte: agora } },
+        data: { status: 'EXPIRADO' },
+      });
     },
     async atualizarAgendamentoSeStatus(id, statusEsperado, parcial) {
       const r = await db.agendamento.updateMany({

@@ -49,7 +49,7 @@ export function CopyButton({ texto, rotulo }: { texto: string; rotulo: string })
     <button
       type="button"
       onClick={async () => setEstado((await copiar(texto)) ? 'ok' : 'erro')}
-      className={`${btnPrimary} ${estado === 'ok' ? 'from-emerald-400 to-emerald-500' : ''}`}
+      className={`${btnPrimary} px-3 text-center leading-tight ${estado === 'ok' ? 'from-emerald-400 to-emerald-500' : ''}`}
       aria-live="polite"
     >
       {estado === 'ok' ? (

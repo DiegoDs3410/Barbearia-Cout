@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DURACAO_SLOT_PADRAO_MIN, TURNOS_PADRAO } from '@/lib/config';
 import { GRADE_PADRAO } from '@/lib/padroes';
 import type { Agendamento, Bloqueio, ClienteFixo } from '@/types/models';
-import { calcularSlots, type DadosAgenda } from './schedule';
+import { calcularSlots, iniciosParaDuracao, type DadosAgenda } from './schedule';
 
 // 2027-01-08 é uma sexta-feira; "agora" = 2027-01-07 10:00 em São Paulo (13:00 UTC).
 const SEXTA = '2027-01-08';
@@ -144,5 +144,66 @@ describe('calcularSlots', () => {
     expect(status(slots, '08:00')).toBe('ocupado'); // 08:00–08:40 cruza 08:30–09:00
     expect(status(slots, '08:40')).toBe('ocupado'); // 08:40–09:20 cruza 08:30–09:00
     expect(status(slots, '09:20')).toBe('livre');
+  });
+});
+
+describe('horários extras', () => {
+  const extra = (hora: string, data = SEXTA) => ({ id: `x-${hora}`, data, hora });
+
+  it('extra antes da abertura é encurtado até o 1º slot da grade', () => {
+    const d = dados({ extras: [extra('07:30')] });
+    d.config.duracaoSlotMin = 45;
+    const slots = calcularSlots(SEXTA, d);
+    expect(slots[0]).toMatchObject({ hora: '07:30', fim: '08:00', status: 'livre', extra: true });
+    expect(slots[1].hora).toBe('08:00');
+    // Um corte de 45 min às 07:30 usa 07:30 + 08:00 (contíguos).
+    expect(iniciosParaDuracao(slots, 45).map((s) => s.hora)).toContain('07:30');
+  });
+
+  it('extra que precisa do slot seguinte ocupado não comporta 45 min', () => {
+    const d = dados({ extras: [extra('07:30')], agendamentos: [ag('08:00', { duracaoMin: 45 })] });
+    d.config.duracaoSlotMin = 45;
+    const slots = calcularSlots(SEXTA, d);
+    expect(iniciosParaDuracao(slots, 45).map((s) => s.hora)).not.toContain('07:30');
+    expect(iniciosParaDuracao(slots, 30).map((s) => s.hora)).toContain('07:30');
+  });
+
+  it('extra em dia fechado (domingo) e extra que cai dentro de um slot é ignorado', () => {
+    const domingo = calcularSlots('2027-01-10', dados({ extras: [extra('09:00', '2027-01-10')] }));
+    expect(domingo).toHaveLength(1);
+    expect(domingo[0]).toMatchObject({ hora: '09:00', fim: '09:30', extra: true });
+
+    const dentro = calcularSlots(SEXTA, dados({ extras: [extra('08:10')] }));
+    expect(dentro.map((s) => s.hora)).not.toContain('08:10');
+  });
+
+  it('extra no almoço e depois do fechamento', () => {
+    const slots = calcularSlots(SEXTA, dados({ extras: [extra('12:15'), extra('21:00')] }));
+    expect(slots.find((s) => s.hora === '12:15')).toMatchObject({ fim: '12:45', extra: true });
+    expect(slots.find((s) => s.hora === '21:00')).toMatchObject({ fim: '21:30', extra: true });
+  });
+
+  it('bloqueio de dia cobre os extras; extra de outra data não aparece', () => {
+    const bloqueado = calcularSlots(SEXTA, dados({ extras: [extra('07:30')], bloqueios: [blq({ tipo: 'DIA' })] }));
+    expect(bloqueado.find((s) => s.hora === '07:30')?.status).toBe('bloqueado');
+    expect(calcularSlots(SEXTA, dados({ extras: [extra('07:30', '2027-01-09')] }))[0].hora).toBe('08:00');
+  });
+});
+
+describe('reservas aguardando Pix', () => {
+  const pendente = (expiraEm?: string) => ag('09:00', { status: 'PENDENTE_PAGAMENTO', expiraEm });
+
+  it('ocupa o horário até expirar', () => {
+    const antes = new Date('2027-01-07T13:10:00Z');
+    const depois = new Date('2027-01-07T13:40:00Z');
+    const expira = '2027-01-07T13:30:00Z';
+    expect(status(calcularSlots(SEXTA, dados({ agendamentos: [pendente(expira)], agoraReal: antes })), '09:00')).toBe('ocupado');
+    expect(status(calcularSlots(SEXTA, dados({ agendamentos: [pendente(expira)], agoraReal: depois })), '09:00')).toBe('livre');
+  });
+
+  it('sem prazo continua ocupando; EXPIRADO não ocupa', () => {
+    expect(status(calcularSlots(SEXTA, dados({ agendamentos: [pendente()] })), '09:00')).toBe('ocupado');
+    const expirado = ag('09:00', { status: 'EXPIRADO' });
+    expect(status(calcularSlots(SEXTA, dados({ agendamentos: [expirado] })), '09:00')).toBe('livre');
   });
 });
