@@ -57,6 +57,8 @@ export interface Assinatura {
   /** inicio + 30 dias. */
   fim?: string;
   creditosRestantes: number;
+  /** Código "PLANO-XXXXXX" que o barbeiro passa ao cliente; gerado ao ativar. */
+  codigo?: string;
 }
 
 export interface ClienteFixo {

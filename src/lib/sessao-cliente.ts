@@ -18,6 +18,8 @@ export interface SessaoCliente {
   whatsapp: string;
   /** Presente quando entrou com código VIP (id do cadastro). */
   vipId?: string;
+  /** Presente quando digitou o código do plano (id da assinatura). */
+  assinaturaId?: string;
 }
 
 const encoder = new TextEncoder();
@@ -55,7 +57,12 @@ function iguais(a: string, b: string): boolean {
 
 /** Gera o valor do cookie: "<dados>.<assinatura>". */
 export async function criarTokenCliente(sessao: SessaoCliente, chave: string = segredo()): Promise<string> {
-  const dados = paraBase64Url(encoder.encode(JSON.stringify({ n: sessao.nome, w: sessao.whatsapp, ...(sessao.vipId ? { v: sessao.vipId } : {}) })));
+  const dados = paraBase64Url(encoder.encode(JSON.stringify({
+      n: sessao.nome,
+      w: sessao.whatsapp,
+      ...(sessao.vipId ? { v: sessao.vipId } : {}),
+      ...(sessao.assinaturaId ? { a: sessao.assinaturaId } : {}),
+    })));
   return `${dados}.${await assinar(dados, chave)}`;
 }
 
@@ -66,11 +73,17 @@ export async function lerTokenCliente(token: string | undefined, chave: string =
   if (!dados || !sig || resto.length) return null;
   try {
     if (!iguais(sig, await assinar(dados, chave))) return null;
-    const obj = JSON.parse(new TextDecoder().decode(deBase64Url(dados))) as { n?: unknown; w?: unknown; v?: unknown };
+    const obj = JSON.parse(new TextDecoder().decode(deBase64Url(dados))) as { n?: unknown; w?: unknown; v?: unknown; a?: unknown };
     if (typeof obj.n !== 'string' || typeof obj.w !== 'string') return null;
     if (!/^55\d{10,11}$/.test(obj.w) || obj.n.trim().length < 2) return null;
     if (obj.v !== undefined && (typeof obj.v !== 'string' || obj.v.length > 64)) return null;
-    return { nome: obj.n, whatsapp: obj.w, ...(typeof obj.v === 'string' ? { vipId: obj.v } : {}) };
+    if (obj.a !== undefined && (typeof obj.a !== 'string' || obj.a.length > 64)) return null;
+    return {
+      nome: obj.n,
+      whatsapp: obj.w,
+      ...(typeof obj.v === 'string' ? { vipId: obj.v } : {}),
+      ...(typeof obj.a === 'string' ? { assinaturaId: obj.a } : {}),
+    };
   } catch {
     return null;
   }

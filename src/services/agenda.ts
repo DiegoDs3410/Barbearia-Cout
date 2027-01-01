@@ -98,10 +98,26 @@ export interface InfoAssinante {
   limiteSemanal: number;
 }
 
-/** Reconhecimento de assinante pelo WhatsApp (badge, créditos e vencimento). */
-export async function consultarAssinante(whatsapp: string): Promise<InfoAssinante | null> {
-  if (!whatsappValido(whatsapp)) return null;
+/**
+ * No site público, o plano só vale para quem entrou com o código do plano.
+ * Assinaturas antigas, sem código, continuam reconhecidas pelo WhatsApp.
+ * Sem `acesso` (painel do barbeiro e testes): sem essa restrição.
+ */
+export interface AcessoPlano {
+  /** Assinatura liberada pelo código digitado no login (se houver). */
+  assinaturaIdDoLogin?: string;
+}
+
+async function assinaturaDoCliente(whatsapp: string, acesso?: AcessoPlano): Promise<Assinatura | undefined> {
   const a = await db.getAssinaturaAtivaPorWhatsapp(whatsapp);
+  if (!a || !acesso || !a.codigo) return a;
+  return a.id === acesso.assinaturaIdDoLogin ? a : undefined;
+}
+
+/** Reconhecimento de assinante pelo WhatsApp (badge, créditos e vencimento). */
+export async function consultarAssinante(whatsapp: string, acesso?: AcessoPlano): Promise<InfoAssinante | null> {
+  if (!whatsappValido(whatsapp)) return null;
+  const a = await assinaturaDoCliente(whatsapp, acesso);
   if (!a || !a.fim) return null;
   const plano = await db.getPlanoEfetivo(a.planoId);
   return {
@@ -137,9 +153,10 @@ export async function cotarAgendamento(
   servicos: ServicoBase[],
   data?: string,
   ignorarId?: string,
+  acesso?: AcessoPlano,
 ): Promise<ResultadoPreco> {
   const [assinatura, catalogo] = await Promise.all([
-    db.getAssinaturaAtivaPorWhatsapp(whatsapp),
+    assinaturaDoCliente(whatsapp, acesso),
     db.listarServicos(),
   ]);
   return calcularPreco({
@@ -205,6 +222,8 @@ export interface DadosAgendamento {
   servicos: ServicoBase[];
   /** Só vale para avulso com valor > 0. Padrão: Pix. */
   formaPagamento?: FormaPagamento;
+  /** Agendamento pelo site: o plano só vale com o código (ver AcessoPlano). */
+  acessoPlano?: AcessoPlano;
 }
 
 /** Pix do agendamento avulso aguardando pagamento. */
@@ -283,7 +302,7 @@ async function gravarAgendamento(
   const [agenda, duracao, preco] = await Promise.all([
     carregarDadosAgenda(dia(dados.data), opcoes.agora),
     duracaoReservada(servicos),
-    cotarAgendamento(dados.whatsapp, servicos, dados.data),
+    cotarAgendamento(dados.whatsapp, servicos, dados.data, undefined, dados.acessoPlano),
   ]);
 
   const indisponivel = () => new Error('Este horário não está mais disponível. Escolha outro.');
@@ -613,7 +632,7 @@ export async function contratarPlano(dados: { nome: string; whatsapp: string; pl
     gerarPixDoPlano(assinatura.planoId),
   ]);
   const mensagem =
-    `Olá! Segue o comprovante do Pix do meu plano na ${nomeBarbearia}.\n` +
+    `Olá! Quero assinar um plano na ${nomeBarbearia}. Segue o comprovante do Pix.\n` +
     `Nome: ${assinatura.nome}\n` +
     `Plano: ${plano.nome}\n` +
     `Valor: ${formatarBRL(assinatura.valorCentavos)}\n` +

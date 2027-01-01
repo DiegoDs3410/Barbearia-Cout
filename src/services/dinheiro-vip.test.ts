@@ -1,17 +1,26 @@
 /** Pagamento em dinheiro (barbeiro confirma) e clientes VIP com código. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as db from './storage';
-import { agendar, confirmarPagamentoAgendamento, getAvailableSlots, recusarPagamentoAgendamento } from './agenda';
+import {
+  agendar,
+  confirmarPagamentoAgendamento,
+  confirmarPagamentoPlano,
+  consultarAssinante,
+  contratarPlano,
+  cotarAgendamento,
+  getAvailableSlots,
+  recusarPagamentoAgendamento,
+} from './agenda';
+import { getRepositorio } from './repositorio';
 import { setNotificador, type MensagemNotificacao } from './notificacao';
 import { usarBancoEmMemoria } from './testes-apoio';
+import { codigoComFormatoValido, lerCodigoDigitado } from './codigo-acesso';
 import {
-  codigoVipComFormatoValido,
   criarClienteVip,
   definirVipAtivo,
   entrarComCodigoVip,
   gerarCodigoVip,
   listarClientesVip,
-  normalizarCodigoVip,
   trocarCodigoVip,
   vipAtivo,
 } from './vip';
@@ -75,13 +84,13 @@ describe('agendamento pago em dinheiro', () => {
 describe('clientes VIP', () => {
   it('gera código legível e único', async () => {
     const codigo = gerarCodigoVip();
-    expect(codigoVipComFormatoValido(codigo)).toBe(true);
+    expect(codigoComFormatoValido(codigo)).toBe(true);
     expect(codigo.slice(4)).not.toMatch(/[01OIL]/);
     const a = await criarClienteVip({ nome: 'Carlos  Lima', whatsapp: '(33) 98888-7777' });
     expect(a.nome).toBe('Carlos Lima');
     expect(a.whatsapp).toBe('5533988887777');
     expect(a.ativo).toBe(true);
-    expect(codigoVipComFormatoValido(a.codigo)).toBe(true);
+    expect(codigoComFormatoValido(a.codigo)).toBe(true);
     expect(await listarClientesVip()).toHaveLength(1);
   });
 
@@ -89,7 +98,8 @@ describe('clientes VIP', () => {
     const a = await criarClienteVip({ nome: 'Carlos Lima', whatsapp: '33988887777' });
     expect((await entrarComCodigoVip(a.codigo))?.id).toBe(a.id);
     expect((await entrarComCodigoVip(a.codigo.toLowerCase().replace('-', ' ')))?.id).toBe(a.id);
-    expect(normalizarCodigoVip(' vip-abc234 ')).toBe('VIP-ABC234');
+    expect(lerCodigoDigitado(' vip-abc234 ')).toEqual(['VIP-ABC234']);
+    expect(lerCodigoDigitado('abc234')).toEqual(['VIP-ABC234', 'PLANO-ABC234']);
     expect(await entrarComCodigoVip('VIP-ZZZZZZ')).toBeNull();
     expect(await entrarComCodigoVip('qualquer coisa')).toBeNull();
   });
@@ -109,5 +119,62 @@ describe('clientes VIP', () => {
   it('valida nome e WhatsApp', async () => {
     await expect(criarClienteVip({ nome: 'A', whatsapp: '33988887777' })).rejects.toThrow(/nome/i);
     await expect(criarClienteVip({ nome: 'Carlos', whatsapp: '123' })).rejects.toThrow(/WhatsApp/);
+  });
+});
+
+describe('código do plano', () => {
+  async function assinaturaAtiva() {
+    const { assinatura } = await contratarPlano({ nome: 'Ana', whatsapp: '33988881111', planoId: 'OURO' });
+    expect(assinatura.status).toBe('PENDENTE');
+    expect(assinatura.codigo).toBeUndefined();
+    return confirmarPagamentoPlano(assinatura.id);
+  }
+
+  it('barbeiro ativa → gera PLANO-XXXXXX e o login acha a assinatura', async () => {
+    const a = await assinaturaAtiva();
+    expect(a.status).toBe('ATIVA');
+    expect(a.codigo).toMatch(/^PLANO-[2-9A-HJ-KM-NP-Z]{6}$/);
+    expect((await db.getAssinaturaAtivaPorCodigo(a.codigo!))?.id).toBe(a.id);
+    expect(lerCodigoDigitado(a.codigo!.toLowerCase())).toEqual([a.codigo]);
+  });
+
+  it('no site, o plano só vale com o código digitado', async () => {
+    const a = await assinaturaAtiva();
+    const semCodigo = await cotarAgendamento('33988881111', ['CABELO'], TER, undefined, {});
+    expect(semCodigo.assinaturaId).toBeUndefined();
+    expect(semCodigo.valorCentavos).toBeGreaterThan(0);
+    expect(await consultarAssinante('33988881111', {})).toBeNull();
+
+    const comCodigo = await cotarAgendamento('33988881111', ['CABELO'], TER, undefined, { assinaturaIdDoLogin: a.id });
+    expect(comCodigo.assinaturaId).toBe(a.id);
+    expect(comCodigo.valorCentavos).toBe(0);
+    expect((await consultarAssinante('33988881111', { assinaturaIdDoLogin: a.id }))?.planoNome).toBeTruthy();
+
+    const { agendamento } = await agendar({
+      nome: 'Ana',
+      whatsapp: '33988881111',
+      data: TER,
+      hora: '09:30',
+      servicos: ['CABELO'],
+      acessoPlano: { assinaturaIdDoLogin: a.id },
+    });
+    expect(agendamento.assinaturaId).toBe(a.id);
+    expect(agendamento.status).toBe('AGENDADO');
+  });
+
+  it('assinatura antiga sem código continua valendo pelo WhatsApp', async () => {
+    const a = await assinaturaAtiva();
+    await (await getRepositorio()).atualizarAssinatura(a.id, { codigo: undefined });
+    const preco = await cotarAgendamento('33988881111', ['CABELO'], TER, undefined, {});
+    expect(preco.assinaturaId).toBe(a.id);
+    const comCodigo = await db.gerarCodigoAssinatura(a.id);
+    expect(comCodigo.codigo).toMatch(/^PLANO-/);
+    expect((await cotarAgendamento('33988881111', ['CABELO'], TER, undefined, {})).assinaturaId).toBeUndefined();
+  });
+
+  it('plano vencido ou cancelado: código não entra', async () => {
+    const a = await assinaturaAtiva();
+    await db.cancelarAssinatura(a.id);
+    expect(await db.getAssinaturaAtivaPorCodigo(a.codigo!)).toBeUndefined();
   });
 });

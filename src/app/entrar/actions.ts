@@ -6,6 +6,8 @@ import { zNome, zWhatsapp } from '@/app/actions/comum';
 import { normalizarWhatsapp } from '@/lib/phone';
 import { COOKIE_CLIENTE, SESSAO_CLIENTE_SEGUNDOS, criarTokenCliente, type SessaoCliente } from '@/lib/sessao-cliente';
 import { lerSessaoCliente } from '@/lib/sessao-cliente-servidor';
+import { lerCodigoDigitado } from '@/services/codigo-acesso';
+import { getAssinaturaAtivaPorCodigo } from '@/services/storage';
 import { entrarComCodigoVip, vipAtivo } from '@/services/vip';
 
 export interface EstadoEntrar {
@@ -47,22 +49,44 @@ export async function entrarCliente(_anterior: EstadoEntrar, formData: FormData)
   redirect(destinoSeguro(formData.get('volta')));
 }
 
-/** "Já sou cliente VIP": entra só com o código que o barbeiro passou. */
-export async function entrarClienteVip(_anterior: EstadoEntrar, formData: FormData): Promise<EstadoEntrar> {
-  const codigo = formData.get('codigo');
-  if (typeof codigo !== 'string' || codigo.trim().length === 0) return { erro: 'Digite seu código VIP.' };
-  let vip = null;
+/**
+ * "Tenho um código": entra com o código que o barbeiro passou.
+ *  - VIP-XXXXXX   → cliente VIP (nome e WhatsApp do cadastro VIP);
+ *  - PLANO-XXXXXX → libera o plano (nome e WhatsApp da assinatura).
+ * Se já havia login com o mesmo WhatsApp, mantém o que ele já tinha liberado.
+ */
+export async function entrarComCodigo(_anterior: EstadoEntrar, formData: FormData): Promise<EstadoEntrar> {
+  const entrada = formData.get('codigo');
+  if (typeof entrada !== 'string' || entrada.trim().length === 0) return { erro: 'Digite seu código.' };
+  let nova: SessaoCliente | null = null;
   try {
-    vip = codigo.length <= 40 ? await entrarComCodigoVip(codigo) : null;
+    const atual = await lerSessaoCliente();
+    for (const codigo of lerCodigoDigitado(entrada)) {
+      if (codigo.startsWith('VIP-')) {
+        const vip = await entrarComCodigoVip(codigo);
+        if (vip) {
+          const manter = atual?.whatsapp === vip.whatsapp ? { assinaturaId: atual.assinaturaId } : {};
+          nova = { nome: vip.nome, whatsapp: vip.whatsapp, vipId: vip.id, ...manter };
+          break;
+        }
+      } else {
+        const a = await getAssinaturaAtivaPorCodigo(codigo);
+        if (a) {
+          const manter = atual?.whatsapp === a.whatsapp ? { vipId: atual.vipId } : {};
+          nova = { nome: a.nome, whatsapp: a.whatsapp, assinaturaId: a.id, ...manter };
+          break;
+        }
+      }
+    }
   } catch {
     return { erro: 'Não foi possível conferir o código agora. Tente de novo.' };
   }
-  if (!vip) {
+  if (!nova) {
     // Pequeno atraso contra tentativa e erro.
     await new Promise((r) => setTimeout(r, 800));
-    return { erro: 'Código VIP não encontrado. Confira com o barbeiro.' };
+    return { erro: 'Código não encontrado ou plano vencido. Confira com o barbeiro.' };
   }
-  await gravarSessao({ nome: vip.nome, whatsapp: vip.whatsapp, vipId: vip.id });
+  await gravarSessao(nova);
   redirect(destinoSeguro(formData.get('volta')));
 }
 

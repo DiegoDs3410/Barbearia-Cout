@@ -326,6 +326,15 @@ export function AgendarFlow() {
             </div>
           )}
           {logado && assinante && <AssinanteBadge info={assinante} />}
+          {logado && !assinanteQ.carregando && !assinante && (
+            <p className="text-sm text-neutral-400">
+              Já assinou um plano?{' '}
+              <Link href="/planos#codigo" className="font-semibold text-cout-gold underline-offset-2 hover:underline">
+                Digite o código do plano
+              </Link>
+              .
+            </p>
+          )}
           {assinante && <AssinanteBadge info={assinante} compacto />}
 
           <div className="space-y-3">

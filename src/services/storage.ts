@@ -16,6 +16,7 @@ import { configuracoesPadrao } from '@/lib/padroes';
 import { normalizarWhatsapp } from '@/lib/phone';
 import { gerarCodigo, gerarSlug, PLANOS, REGEX_CODIGO, servicosIndividuais } from '@/lib/plans';
 import { sanitizarTexto } from '@/utils/pix';
+import { gerarCodigoAcesso } from './codigo-acesso';
 import type {
   Agendamento,
   Assinatura,
@@ -369,6 +370,30 @@ async function exigirAssinatura(id: string): Promise<Assinatura> {
   return a;
 }
 
+/** Código "PLANO-XXXXXX" que ainda não existe. */
+async function novoCodigoPlano(): Promise<string> {
+  const r = await repo();
+  for (let tentativa = 0; tentativa < 5; tentativa++) {
+    const codigo = gerarCodigoAcesso('PLANO');
+    if (!(await r.getAssinaturaPorCodigo(codigo))) return codigo;
+  }
+  throw new Error('Não foi possível gerar o código do plano agora. Tente de novo.');
+}
+
+/** Gera (ou troca) o código do plano — também serve para assinaturas antigas sem código. */
+export async function gerarCodigoAssinatura(id: string): Promise<Assinatura> {
+  const a = await exigirAssinatura(id);
+  if (a.status !== 'ATIVA') throw new Error('Só assinaturas ativas têm código');
+  return (await repo()).atualizarAssinatura(id, { codigo: await novoCodigoPlano() });
+}
+
+/** Login com o código do plano: devolve a assinatura se estiver ativa e na validade. */
+export async function getAssinaturaAtivaPorCodigo(codigo: string, agora: Date = new Date()): Promise<Assinatura | undefined> {
+  await sincronizarExpiradas(agora);
+  const a = await (await repo()).getAssinaturaPorCodigo(codigo);
+  return a && a.status === 'ATIVA' && a.fim && new Date(a.fim) > agora ? a : undefined;
+}
+
 /** Aprovação pelo barbeiro: inicia o ciclo de 30 dias e libera os créditos. */
 export async function aprovarAssinatura(id: string, agora: Date = new Date()): Promise<Assinatura> {
   const a = await exigirAssinatura(id);
@@ -376,6 +401,7 @@ export async function aprovarAssinatura(id: string, agora: Date = new Date()): P
   const plano = await getPlanoEfetivo(a.planoId);
   return (await repo()).atualizarAssinatura(id, {
     status: 'ATIVA',
+    codigo: a.codigo ?? (await novoCodigoPlano()),
     inicio: agora.toISOString(),
     fim: new Date(agora.getTime() + CICLO_PLANO_DIAS * DIA_MS).toISOString(),
     creditosRestantes: plano.creditosPorCiclo,
@@ -394,6 +420,7 @@ export async function renovarAssinatura(id: string, agora: Date = new Date()): P
   const plano = await getPlanoEfetivo(a.planoId);
   return (await repo()).atualizarAssinatura(id, {
     status: 'ATIVA',
+    codigo: a.codigo ?? (await novoCodigoPlano()),
     valorCentavos: plano.precoCentavos,
     inicio: agora.toISOString(),
     fim: new Date(agora.getTime() + CICLO_PLANO_DIAS * DIA_MS).toISOString(),

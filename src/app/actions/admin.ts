@@ -410,6 +410,10 @@ export async function recusarAssinaturaAction(id: string): Promise<Resultado<Ass
   return executarAdmin(zId, id, db.recusarAssinatura);
 }
 
+export async function gerarCodigoAssinaturaAction(id: string): Promise<Resultado<Assinatura>> {
+  return executarAdmin(zId, id, (i) => db.gerarCodigoAssinatura(i));
+}
+
 export async function renovarAssinaturaAction(id: string): Promise<Resultado<Assinatura>> {
   return executarAdmin(zId, id, (i) => db.renovarAssinatura(i));
 }

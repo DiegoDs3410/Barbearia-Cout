@@ -108,6 +108,8 @@ model Assinatura {
   valor             Int
   status            StatusAssinatura @default(PENDENTE)
   creditosRestantes Int              @default(0)
+  /// Código de acesso do plano ("PLANO-XXXXXX"), gerado quando o barbeiro ativa.
+  codigo            String?          @unique
   /// Aprovação pelo barbeiro (início do ciclo).
   dataInicio        DateTime?        @db.Timestamptz(3)
   /// dataInicio + 30 dias.

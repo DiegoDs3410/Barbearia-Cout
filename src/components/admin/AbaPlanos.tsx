@@ -1,17 +1,19 @@
 'use client';
 
-import { BadgeCheck, CalendarClock, Crown, Minus, Pencil, Plus, RefreshCw, Save, X } from 'lucide-react';
+import { BadgeCheck, CalendarClock, Crown, KeyRound, Minus, Pencil, Plus, RefreshCw, Save, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
   ajustarCreditosAction,
   aprovarAssinaturaAction,
   cancelarAssinaturaAction,
   dadosPlanosAction,
+  gerarCodigoAssinaturaAction,
   recusarAssinaturaAction,
   renovarAssinaturaAction,
   salvarPlanoAction,
   type DadosPlanosAdmin,
 } from '@/app/actions/admin';
+import { CopyButton } from '@/components/ui/CopyButton';
 import { Sheet } from '@/components/ui/Sheet';
 import { btnPrimary, btnSecondary, card, input, label } from '@/components/ui/styles';
 import { dataNaBarbearia, formatarData, hojeNaBarbearia } from '@/lib/datetime';
@@ -163,7 +165,10 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
           rotulo={`WhatsApp de ${a.nome}`}
           mensagem={
             a.status === 'ATIVA'
-              ? `Olá ${primeiro}! Seu Plano ${plano.nome} está ativo: ${a.creditosRestantes} crédito(s), vence em ${vence ? formatarData(vence) : ''}.`
+              ? `Olá ${primeiro}! Seu Plano ${plano.nome} está ativo: ${a.creditosRestantes} crédito(s), vence em ${vence ? formatarData(vence) : ''}.` +
+                (a.codigo
+                  ? `\nSeu código do plano é: ${a.codigo}\nNo site, em Planos, toque em "Tenho o código do plano" e digite esse código.`
+                  : '')
               : a.status === 'EXPIRADA'
                 ? `Olá ${primeiro}! Seu Plano ${plano.nome} venceu. Quer renovar por mais 30 dias?`
                 : `Olá ${primeiro}! Sobre o seu Plano ${plano.nome} na barbearia…`
@@ -192,6 +197,45 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
             ))}
           </div>
           <AjusteCreditos a={a} />
+          <div className="mt-3 rounded-xl border border-white/10 bg-cout-black p-3">
+            {a.codigo ? (
+              <>
+                <p className="text-xs text-neutral-400">Código do plano (envie pelo botão do WhatsApp acima)</p>
+                <p className="mt-1 flex items-center gap-2 font-mono text-lg tracking-widest text-cout-gold">
+                  <KeyRound className="size-4 shrink-0" aria-hidden /> {a.codigo}
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <CopyButton texto={a.codigo} rotulo="Copiar" />
+                  <button
+                    type="button"
+                    disabled={ocupado}
+                    onClick={() => {
+                      if (confirm(`Gerar um código novo para ${a.nome}? O código atual para de funcionar.`)) {
+                        executar(() => gerarCodigoAssinaturaAction(a.id), 'Código novo gerado');
+                      }
+                    }}
+                    className={`${btnAcao} border border-white/10 text-neutral-200 hover:bg-white/5`}
+                  >
+                    <RefreshCw className="size-4" aria-hidden /> Novo código
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-neutral-400">
+                  Este plano é de antes dos códigos e funciona pelo WhatsApp. Gere um código para ele entrar com segurança.
+                </p>
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => executar(() => gerarCodigoAssinaturaAction(a.id), 'Código gerado')}
+                  className={`${btnAcao} mt-2 w-full border border-cout-gold/60 text-cout-gold hover:bg-cout-gold/10`}
+                >
+                  <KeyRound className="size-4" aria-hidden /> Gerar código
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -202,7 +246,10 @@ function CartaoAssinatura({ a, plano }: { a: Assinatura; plano: Plano }) {
               type="button"
               disabled={ocupado}
               onClick={() =>
-                executar(() => aprovarAssinaturaAction(a.id), `${primeiro} ativo: ${plano.creditosPorCiclo} créditos por 30 dias`)
+                executar(
+                  () => aprovarAssinaturaAction(a.id),
+                  `${primeiro} ativo. Envie o código do plano pelo WhatsApp.`,
+                )
               }
               className={`${btnAcao} h-14 min-w-0 flex-1 bg-gradient-to-r from-cout-gold to-cout-amber text-base text-black`}
             >

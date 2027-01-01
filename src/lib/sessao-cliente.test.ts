@@ -9,6 +9,11 @@ describe('sessão do cliente', () => {
     expect(await lerTokenCliente(token, CHAVE)).toEqual({ nome: 'João da Silva', whatsapp: '5533988887777' });
   });
 
+  it('guarda o id da assinatura', async () => {
+    const token = await criarTokenCliente({ nome: 'Ana', whatsapp: '5533988887777', assinaturaId: 'sub1' }, CHAVE);
+    expect(await lerTokenCliente(token, CHAVE)).toEqual({ nome: 'Ana', whatsapp: '5533988887777', assinaturaId: 'sub1' });
+  });
+
   it('guarda o id do VIP', async () => {
     const token = await criarTokenCliente({ nome: 'Ana VIP', whatsapp: '5533988887777', vipId: 'abc123' }, CHAVE);
     expect(await lerTokenCliente(token, CHAVE)).toEqual({ nome: 'Ana VIP', whatsapp: '5533988887777', vipId: 'abc123' });

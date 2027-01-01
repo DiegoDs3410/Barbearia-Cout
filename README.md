@@ -27,6 +27,9 @@ npm run build
 
 - **Login do cliente**: todo o site (menos `/admin`) pede nome + WhatsApp em `/entrar`. Cliente VIP toca em
   "Já sou cliente VIP" e entra só com o código que o barbeiro gerou na aba VIPs.
+- **Código do plano**: o cliente pede o plano em /planos (assinatura `PENDENTE`). Ao confirmar, o barbeiro ganha
+  um código `PLANO-XXXXXX` e envia pelo WhatsApp; o cliente digita em "Tenho o código do plano" e o plano passa a
+  valer no agendamento. Assinaturas antigas, sem código, continuam reconhecidas pelo WhatsApp.
 - **Dinheiro**: no agendamento avulso o cliente escolhe Pix ou dinheiro. Dinheiro fica `PENDENTE_PAGAMENTO` sem
   prazo até o barbeiro tocar em **Confirmar agendamento** (ou Recusar).
 

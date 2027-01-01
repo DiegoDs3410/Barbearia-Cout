@@ -83,6 +83,7 @@ function assinaturaDeDb(a: AssinaturaDb): Assinatura {
     inicio: isoOuUndef(a.dataInicio),
     fim: isoOuUndef(a.dataValidade),
     creditosRestantes: a.creditosRestantes,
+    codigo: a.codigo ?? undefined,
   };
 }
 
@@ -96,6 +97,7 @@ function assinaturaParaDb(a: Partial<NovaAssinatura>): Prisma.AssinaturaUnchecke
   if (a.creditosRestantes !== undefined) d.creditosRestantes = a.creditosRestantes;
   if ('inicio' in a) d.dataInicio = a.inicio ? new Date(a.inicio) : null;
   if ('fim' in a) d.dataValidade = a.fim ? new Date(a.fim) : null;
+  if ('codigo' in a) d.codigo = a.codigo ?? null;
   return d;
 }
 
@@ -316,6 +318,10 @@ export function criarRepositorioPrisma(): Repositorio {
       });
       return linhas.map(assinaturaDeDb);
     },
+    async getAssinaturaPorCodigo(codigo) {
+      const a = await db.assinatura.findUnique({ where: { codigo } });
+      return a ? assinaturaDeDb(a) : null;
+    },
     async getAssinatura(id) {
       const a = await db.assinatura.findUnique({ where: { id } });
       return a ? assinaturaDeDb(a) : null;
@@ -331,6 +337,7 @@ export function criarRepositorioPrisma(): Repositorio {
           creditosRestantes: dados.creditosRestantes,
           dataInicio: dados.inicio ? new Date(dados.inicio) : null,
           dataValidade: dados.fim ? new Date(dados.fim) : null,
+          codigo: dados.codigo ?? null,
         },
       });
       return assinaturaDeDb(a);

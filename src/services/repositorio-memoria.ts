@@ -104,6 +104,10 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
         ),
       );
     },
+    async getAssinaturaPorCodigo(codigo) {
+      const a = assinaturas.find((x) => x.codigo === codigo);
+      return a ? clone(a) : null;
+    },
     async getAssinatura(alvo) {
       const a = assinaturas.find((x) => x.id === alvo);
       return a ? clone(a) : null;

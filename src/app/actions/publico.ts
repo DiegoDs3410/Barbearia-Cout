@@ -5,6 +5,7 @@
  * aqui: o navegador nunca decide preço, crédito ou disponibilidade.
  */
 import { z } from 'zod';
+import type { SessaoCliente } from '@/lib/sessao-cliente';
 import { lerSessaoCliente } from '@/lib/sessao-cliente-servidor';
 import type { Turno } from '@/lib/config';
 import {
@@ -14,6 +15,7 @@ import {
   cotarAgendamento,
   disponibilidadePublica,
   duracaoReservada,
+  type AcessoPlano,
   type DiaDisponivel,
   type InfoAssinante,
   type ReservaAgendamento,
@@ -62,7 +64,13 @@ export async function carregarDadosPublicos(): Promise<Resultado<DadosPublicos>>
 
 /** Reconhece o assinante pelo WhatsApp (plano, créditos e vencimento). */
 export async function consultarAssinanteAction(whatsapp: string): Promise<Resultado<InfoAssinante | null>> {
-  return executarAction(zWhatsapp, whatsapp, (w) => consultarAssinante(w));
+  const sessao = await lerSessaoCliente();
+  return executarAction(zWhatsapp, sessao?.whatsapp ?? whatsapp, (w) => consultarAssinante(w, acessoDoLogin(sessao)));
+}
+
+/** O plano só vale no site para quem digitou o código do plano (assinaturas novas). */
+function acessoDoLogin(sessao: SessaoCliente | null): AcessoPlano {
+  return { assinaturaIdDoLogin: sessao?.assinaturaId };
 }
 
 export interface Cotacao {
@@ -79,13 +87,14 @@ export async function cotarAction(entrada: {
   servicos: string[];
   data?: string;
 }): Promise<Resultado<Cotacao>> {
+  const sessao = await lerSessaoCliente();
   return executarAction(
     z.object({ whatsapp: zWhatsapp, servicos: zServicos, data: zData.optional() }),
-    entrada,
+    sessao ? { ...entrada, whatsapp: sessao.whatsapp } : entrada,
     async ({ whatsapp, servicos, data }) => {
       await db.validarServicosAtivos(servicos);
       const [preco, duracaoMin] = await Promise.all([
-        cotarAgendamento(whatsapp, servicos, data),
+        cotarAgendamento(whatsapp, servicos, data, undefined, acessoDoLogin(sessao)),
         duracaoReservada(servicos),
       ]);
       return { preco, duracaoMin };
@@ -107,7 +116,10 @@ export async function disponibilidadeAction(entrada: { servicos: string[]; dias:
  * servidor). Avulso volta com o Pix e fica aguardando a confirmação do barbeiro.
  */
 export async function agendarAction(entrada: unknown): Promise<Resultado<ReservaAgendamento>> {
-  return executarAction(zDadosAgendamento, await comDadosDoLogin(entrada), (dados) => agendar(dados));
+  const sessao = await lerSessaoCliente();
+  return executarAction(zDadosAgendamento, await comDadosDoLogin(entrada), (dados) =>
+    agendar({ ...dados, acessoPlano: acessoDoLogin(sessao) }),
+  );
 }
 
 /** Com login, nome e WhatsApp vêm da sessão (o navegador não escolhe em nome de quem agenda). */

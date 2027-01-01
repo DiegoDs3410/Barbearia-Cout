@@ -4,30 +4,12 @@
  * único (ex.: "VIP-7K3QX2"). O cliente entra no site digitando esse código.
  */
 import 'server-only';
-import { randomInt } from 'node:crypto';
 import { normalizarWhatsapp, whatsappValido } from '@/lib/phone';
 import type { ClienteVip } from '@/types/models';
+import { codigoComFormatoValido, gerarCodigoAcesso, lerCodigoDigitado } from './codigo-acesso';
 import { getRepositorio } from './repositorio';
 
-/** Sem 0/O, 1/I/L: fácil de ler e ditar pelo WhatsApp. */
-const ALFABETO = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-const TAMANHO_CODIGO = 6;
-
-export function gerarCodigoVip(sortear: (max: number) => number = randomInt): string {
-  let s = '';
-  for (let i = 0; i < TAMANHO_CODIGO; i++) s += ALFABETO[sortear(ALFABETO.length)];
-  return `VIP-${s}`;
-}
-
-/** Aceita "vip-7k3qx2", "7K3QX2", " VIP 7k3qx2 " → "VIP-7K3QX2". */
-export function normalizarCodigoVip(entrada: string): string {
-  const limpo = entrada.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^VIP/, '');
-  return `VIP-${limpo}`;
-}
-
-export function codigoVipComFormatoValido(codigo: string): boolean {
-  return new RegExp(`^VIP-[${ALFABETO}]{${TAMANHO_CODIGO}}$`).test(codigo);
-}
+export const gerarCodigoVip = () => gerarCodigoAcesso('VIP');
 
 export async function listarClientesVip(): Promise<ClienteVip[]> {
   return (await getRepositorio()).listarClientesVip();
@@ -73,8 +55,8 @@ export async function removerClienteVip(id: string): Promise<void> {
 
 /** Login VIP: devolve o cliente se o código existir e estiver ativo. */
 export async function entrarComCodigoVip(entrada: string): Promise<ClienteVip | null> {
-  const codigo = normalizarCodigoVip(entrada);
-  if (!codigoVipComFormatoValido(codigo)) return null;
+  const codigo = lerCodigoDigitado(entrada).find((c) => c.startsWith('VIP-'));
+  if (!codigo || !codigoComFormatoValido(codigo)) return null;
   const vip = await (await getRepositorio()).getClienteVipPorCodigo(codigo);
   return vip && vip.ativo ? vip : null;
 }

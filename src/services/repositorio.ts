@@ -91,6 +91,7 @@ export interface Repositorio {
   /* Assinaturas */
   listarAssinaturas(filtro?: FiltroAssinaturas): Promise<Assinatura[]>;
   getAssinatura(id: string): Promise<Assinatura | null>;
+  getAssinaturaPorCodigo(codigo: string): Promise<Assinatura | null>;
   inserirAssinatura(dados: NovaAssinatura): Promise<Assinatura>;
   atualizarAssinatura(id: string, parcial: Partial<NovaAssinatura>): Promise<Assinatura>;
   removerAssinatura(id: string): Promise<void>;

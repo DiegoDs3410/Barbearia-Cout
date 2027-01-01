@@ -29,7 +29,7 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
   const [erro, setErro] = useState<string | null>(null);
   const [resultado, setResultado] = useState<ContratacaoPublica | null>(null);
   const [enviando, setEnviando] = useState(false);
-  usePreencherCliente(setNome, setTelefone);
+  const cliente = usePreencherCliente(setNome, setTelefone);
 
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -75,7 +75,12 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
     return (
       <form onSubmit={enviar} noValidate>
         {resumo}
-        <div className="space-y-4">
+        {cliente && (
+          <p className="mb-4 text-sm text-neutral-300">
+            Pedido em nome de <strong className="text-neutral-100">{cliente.nome}</strong>.
+          </p>
+        )}
+        <div className={cliente ? 'hidden' : 'space-y-4'}>
           <div>
             <label htmlFor="pix-nome" className={label}>
               Seu nome
@@ -114,7 +119,7 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
           </p>
         )}
         <button type="submit" disabled={enviando} aria-busy={enviando} className={`${btnPrimary} mt-6`}>
-          {enviando ? 'Gerando Pix…' : 'Gerar Pix'}
+          {enviando ? 'Enviando…' : 'Pedir este plano'}
         </button>
       </form>
     );
@@ -124,9 +129,10 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
     <div className="pb-2">
       {resumo}
       <ol className="mb-5 space-y-1 text-sm text-neutral-300">
-        <li>1. Pague o Pix pelo app do seu banco (QR Code ou Copia e Cola).</li>
-        <li>2. Envie o comprovante no WhatsApp.</li>
-        <li>3. Seu plano é liberado assim que o barbeiro confirmar.</li>
+        <li>1. Pague o Pix abaixo (ou combine o pagamento com o barbeiro).</li>
+        <li>2. Envie o pedido e o comprovante no WhatsApp.</li>
+        <li>3. O barbeiro ativa o plano e te manda um código (PLANO-XXXXXX).</li>
+        <li>4. Digite o código em &quot;Tenho o código do plano&quot;, na página Planos.</li>
       </ol>
 
       <PixPagamento
