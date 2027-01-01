@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarClock, Crown, LogOut, Repeat, Settings, ShieldBan } from 'lucide-react';
+import { CalendarClock, Crown, Gem, LogOut, Repeat, Settings, ShieldBan } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { contarPendentesAction } from '@/app/actions/admin';
@@ -12,6 +12,7 @@ import { AbaAjustes } from './AbaAjustes';
 import { AbaFixos } from './AbaFixos';
 import { AbaHorarios } from './AbaHorarios';
 import { AbaPlanos } from './AbaPlanos';
+import { AbaVips } from './AbaVips';
 import { PainelProvider, useDadosAdmin } from './ui';
 
 const ABAS = [
@@ -19,6 +20,7 @@ const ABAS = [
   { id: 'horarios', nome: 'Horários', Icone: ShieldBan },
   { id: 'fixos', nome: 'Fixos', Icone: Repeat },
   { id: 'planos', nome: 'Planos', Icone: Crown },
+  { id: 'vips', nome: 'VIPs', Icone: Gem },
   { id: 'ajustes', nome: 'Ajustes', Icone: Settings },
 ] as const;
 type AbaId = (typeof ABAS)[number]['id'];
@@ -101,6 +103,8 @@ function Conteudo({ nome }: { nome: string }) {
           <AbaFixos />
         ) : aba === 'planos' ? (
           <AbaPlanos />
+        ) : aba === 'vips' ? (
+          <AbaVips />
         ) : (
           <AbaAjustes />
         )}
@@ -110,7 +114,7 @@ function Conteudo({ nome }: { nome: string }) {
         aria-label="Abas do painel"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-cout-graphite/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
       >
-        <div className="mx-auto grid max-w-3xl grid-cols-5">
+        <div className="mx-auto grid max-w-3xl grid-cols-6">
           {ABAS.map(({ id, nome: rotulo, Icone }) => {
             const ativo = aba === id;
             const pendentes = badges[id] ?? 0;

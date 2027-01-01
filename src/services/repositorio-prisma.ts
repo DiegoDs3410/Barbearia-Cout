@@ -8,6 +8,7 @@ import type {
   Assinatura as AssinaturaDb,
   BloqueioAgenda as BloqueioDb,
   ClienteFixo as ClienteFixoDb,
+  ClienteVip as ClienteVipDb,
   Plano as PlanoDb,
   Prisma,
   Servico as ServicoDb,
@@ -20,6 +21,7 @@ import type {
   Assinatura,
   Bloqueio,
   ClienteFixo,
+  ClienteVip,
   GradeSemanal,
   Plano,
   ServicoAvulso,
@@ -29,6 +31,7 @@ import type {
   NovaAssinatura,
   NovoAgendamento,
   NovoClienteFixo,
+  NovoClienteVip,
   OpcoesTrava,
   Periodo,
   Repositorio,
@@ -134,6 +137,28 @@ function bloqueioDeDb(b: BloqueioDb): Bloqueio {
   };
 }
 
+function vipDeDb(v: ClienteVipDb): ClienteVip {
+  return {
+    id: v.id,
+    nome: v.nome,
+    whatsapp: v.whatsapp,
+    codigo: v.codigo,
+    ativo: v.ativo,
+    observacao: v.observacao ?? undefined,
+    criadoEm: v.criadoEm.toISOString(),
+  };
+}
+
+function vipParaDb(v: Partial<NovoClienteVip>) {
+  const d: { nome?: string; whatsapp?: string; codigo?: string; ativo?: boolean; observacao?: string | null } = {};
+  if (v.nome !== undefined) d.nome = v.nome;
+  if (v.whatsapp !== undefined) d.whatsapp = v.whatsapp;
+  if (v.codigo !== undefined) d.codigo = v.codigo;
+  if (v.ativo !== undefined) d.ativo = v.ativo;
+  if ('observacao' in v) d.observacao = v.observacao ?? null;
+  return d;
+}
+
 function agendamentoDeDb(a: AgendamentoDb): Agendamento {
   return {
     id: a.id,
@@ -149,6 +174,7 @@ function agendamentoDeDb(a: AgendamentoDb): Agendamento {
     creditoConsumido: a.creditoConsumido,
     expiraEm: isoOuUndef(a.expiraEm),
     pagamentoConfirmadoEm: isoOuUndef(a.pagamentoConfirmadoEm),
+    formaPagamento: a.formaPagamento === 'DINHEIRO' ? 'DINHEIRO' : 'PIX',
     criadoEm: a.criadoEm.toISOString(),
   };
 }
@@ -167,6 +193,7 @@ function agendamentoParaDb(a: Partial<NovoAgendamento>): Prisma.AgendamentoUnche
   if (a.creditoConsumido !== undefined) d.creditoConsumido = a.creditoConsumido;
   if ('expiraEm' in a) d.expiraEm = a.expiraEm ? new Date(a.expiraEm) : null;
   if ('pagamentoConfirmadoEm' in a) d.pagamentoConfirmadoEm = a.pagamentoConfirmadoEm ? new Date(a.pagamentoConfirmadoEm) : null;
+  if (a.formaPagamento !== undefined) d.formaPagamento = a.formaPagamento;
   return d;
 }
 
@@ -321,6 +348,31 @@ export function criarRepositorioPrisma(): Repositorio {
       });
     },
 
+    async listarClientesVip() {
+      return (await db.clienteVip.findMany({ orderBy: { nome: 'asc' } })).map(vipDeDb);
+    },
+    async getClienteVip(id) {
+      const v = await db.clienteVip.findUnique({ where: { id } });
+      return v ? vipDeDb(v) : null;
+    },
+    async getClienteVipPorCodigo(codigo) {
+      const v = await db.clienteVip.findUnique({ where: { codigo } });
+      return v ? vipDeDb(v) : null;
+    },
+    async inserirClienteVip(dados) {
+      return vipDeDb(
+        await db.clienteVip.create({
+          data: { nome: dados.nome, whatsapp: dados.whatsapp, codigo: dados.codigo, ativo: dados.ativo, observacao: dados.observacao ?? null },
+        }),
+      );
+    },
+    async atualizarClienteVip(id, parcial) {
+      return vipDeDb(await db.clienteVip.update({ where: { id }, data: vipParaDb(parcial) }));
+    },
+    async removerClienteVip(id) {
+      await db.clienteVip.delete({ where: { id } });
+    },
+
     async listarClientesFixos() {
       return (await db.clienteFixo.findMany({ orderBy: [{ diaSemana: 'asc' }, { horario: 'asc' }] })).map(fixoDeDb);
     },
@@ -428,6 +480,7 @@ export function criarRepositorioPrisma(): Repositorio {
             creditoConsumido: dados.creditoConsumido,
             expiraEm: dados.expiraEm ? new Date(dados.expiraEm) : null,
             pagamentoConfirmadoEm: dados.pagamentoConfirmadoEm ? new Date(dados.pagamentoConfirmadoEm) : null,
+            formaPagamento: dados.formaPagamento ?? 'PIX',
           },
         });
         return agendamentoDeDb(novo);

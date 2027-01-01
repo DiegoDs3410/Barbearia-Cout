@@ -98,6 +98,22 @@ export interface Bloqueio {
  * PENDENTE_PAGAMENTO → (AGENDADO | CANCELADO | EXPIRADO)
  * AGENDADO → (CONCLUIDO | CANCELADO | FALTOU)
  */
+/** Como o cliente vai pagar um avulso. Dinheiro: paga na barbearia, o barbeiro confirma o horário. */
+export type FormaPagamento = 'PIX' | 'DINHEIRO';
+
+/** Cliente VIP cadastrado pelo barbeiro: entra no site com o próprio código. */
+export interface ClienteVip {
+  id: string;
+  nome: string;
+  /** Apenas dígitos, com DDI 55. */
+  whatsapp: string;
+  /** Código de acesso (ex.: "VIP-7K3QX2"), único. */
+  codigo: string;
+  ativo: boolean;
+  observacao?: string;
+  criadoEm: string;
+}
+
 export type StatusAgendamento =
   | 'PENDENTE_PAGAMENTO'
   | 'EXPIRADO'
@@ -126,6 +142,8 @@ export interface Agendamento {
   expiraEm?: string;
   /** Quando o barbeiro confirmou o Pix (ISO). */
   pagamentoConfirmadoEm?: string;
+  /** Ausente = Pix (agendamentos antigos). */
+  formaPagamento?: FormaPagamento;
   criadoEm: string;
 }
 

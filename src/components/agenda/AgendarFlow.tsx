@@ -2,13 +2,16 @@
 
 import {
   AlertCircle,
+  Banknote,
   CalendarCheck,
   CalendarDays,
   Check,
   ChevronLeft,
   Clock,
   Crown,
+  Gem,
   MessageCircle,
+  QrCode,
   Phone,
   Scissors,
   TriangleAlert,
@@ -36,7 +39,7 @@ import { formatarWhatsapp, mascararTelefone, whatsappValido } from '@/lib/phone'
 import { descreverServicos, servicosIndividuais } from '@/lib/plans';
 import { linkWhatsappBarbearia } from '@/lib/whatsapp';
 import type { DiaDisponivel, InfoAssinante, PagamentoPix } from '@/services/agenda';
-import type { Agendamento, Resultado, ServicoAvulso, ServicoBase } from '@/types/models';
+import type { Agendamento, FormaPagamento, Resultado, ServicoAvulso, ServicoBase } from '@/types/models';
 
 const DIAS_A_FRENTE = 21;
 const PASSOS = ['WhatsApp', 'Serviços', 'Horário', 'Confirmar'] as const;
@@ -81,7 +84,12 @@ export function AgendarFlow() {
   } | null>(null);
   /** Muda para forçar nova leitura dos horários (ex.: horário tomado por outra pessoa). */
   const [rodada, setRodada] = useState(0);
-  usePreencherCliente(setNome, setTelefone);
+  const [forma, setForma] = useState<FormaPagamento>('PIX');
+  /** undefined = carregando; null = sem login (ex.: proxy desligado). */
+  /** Com login, o WhatsApp já é conhecido: começa direto nos serviços. */
+  const cliente = usePreencherCliente(setNome, setTelefone, () => setPasso((p) => Math.max(p, 2)));
+  const logado = !!cliente;
+  const primeiroPasso = logado ? 2 : 1;
 
   const telefoneOk = whatsappValido(telefone);
   const chaveServicos = servicos.join('+');
@@ -158,7 +166,14 @@ export function AgendarFlow() {
     setErro(null);
     setEnviando(true);
     try {
-      const r = await agendarAction({ data: dataEfetiva, hora, nome, whatsapp: telefone, servicos });
+      const r = await agendarAction({
+        data: dataEfetiva,
+        hora,
+        nome,
+        whatsapp: telefone,
+        servicos,
+        ...(pagaPix ? { formaPagamento: forma } : {}),
+      });
       if (r.ok) {
         const ag = r.dados.agendamento;
         setConfirmado({ ag, pagamento: r.dados.pagamento, planoNome: ag.assinaturaId ? assinante?.planoNome : undefined });
@@ -180,7 +195,7 @@ export function AgendarFlow() {
 
   /* ---------------- render ---------------- */
 
-  if (publicos.estado === 'carregando') {
+  if (publicos.estado === 'carregando' || cliente === undefined) {
     return <div className="mx-auto h-64 w-full max-w-md animate-pulse rounded-2xl bg-cout-graphite" />;
   }
   if (publicos.estado === 'erro') {
@@ -198,6 +213,11 @@ export function AgendarFlow() {
     if (confirmado.pagamento) {
       return (
         <AguardandoPagamento ag={confirmado.ag} pagamento={confirmado.pagamento} catalogo={catalogo} nomeBarbearia={nomeBarbearia} />
+      );
+    }
+    if (confirmado.ag.status === 'PENDENTE_PAGAMENTO') {
+      return (
+        <AguardandoConfirmacao ag={confirmado.ag} catalogo={catalogo} whatsappOficial={whatsappOficial} nomeBarbearia={nomeBarbearia} />
       );
     }
     return (
@@ -223,7 +243,7 @@ export function AgendarFlow() {
       {/* Progresso */}
       <div className="mb-6">
         <div className="flex items-center gap-2">
-          {passo > 1 ? (
+          {passo > primeiroPasso ? (
             <button
               type="button"
               onClick={() => irPara(passo - 1)}
@@ -234,13 +254,13 @@ export function AgendarFlow() {
             </button>
           ) : null}
           <p className="text-sm text-neutral-400">
-            Passo <span className="font-semibold text-cout-gold">{passo}</span> de 4 ·{' '}
-            <span className="text-neutral-200">{PASSOS[passo - 1]}</span>
+            Passo <span className="font-semibold text-cout-gold">{passo - primeiroPasso + 1}</span> de{' '}
+            {PASSOS.length - primeiroPasso + 1} · <span className="text-neutral-200">{PASSOS[passo - 1]}</span>
           </p>
         </div>
-        <div className="mt-3 grid grid-cols-4 gap-1.5" aria-hidden>
-          {PASSOS.map((p, i) => (
-            <div key={p} className={`h-1.5 rounded-full ${i < passo ? 'bg-cout-gold' : 'bg-white/10'}`} />
+        <div className={`mt-3 grid gap-1.5 ${logado ? 'grid-cols-3' : 'grid-cols-4'}`} aria-hidden>
+          {PASSOS.slice(primeiroPasso - 1).map((p, i) => (
+            <div key={p} className={`h-1.5 rounded-full ${i + primeiroPasso <= passo ? 'bg-cout-gold' : 'bg-white/10'}`} />
           ))}
         </div>
       </div>
@@ -295,9 +315,17 @@ export function AgendarFlow() {
       {passo === 2 && (
         <section className="space-y-5">
           <div>
+            {cliente && <p className="mb-1 text-sm text-neutral-400">Olá, {cliente.nome.split(' ')[0]}!</p>}
             <h1 className="text-2xl font-bold">Quais serviços?</h1>
             <p className="mt-1 text-sm text-neutral-400">Toque para escolher um ou mais.</p>
           </div>
+          {cliente?.vip && (
+            <div className={`${card} flex items-center gap-3 border-cout-gold/40 p-4`}>
+              <Gem className="size-5 shrink-0 text-cout-gold" aria-hidden />
+              <p className="text-sm font-semibold text-cout-gold">Cliente VIP</p>
+            </div>
+          )}
+          {logado && assinante && <AssinanteBadge info={assinante} />}
           {assinante && <AssinanteBadge info={assinante} compacto />}
 
           <div className="space-y-3">
@@ -446,22 +474,24 @@ export function AgendarFlow() {
             <h1 className="text-2xl font-bold">Confirme seu horário</h1>
             <p className="mt-1 text-sm text-neutral-400">Confira os dados antes de confirmar.</p>
           </div>
-          <div>
-            <label htmlFor="ag-nome" className={label}>
-              Seu nome
-            </label>
-            <div className="relative">
-              <User className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-neutral-500" aria-hidden />
-              <input
-                id="ag-nome"
-                className={`${input} pl-12`}
-                value={nome}
-                onChange={(e) => setNome(e.target.value)}
-                autoComplete="name"
-                placeholder="Nome e sobrenome"
-              />
+          {!logado && (
+            <div>
+              <label htmlFor="ag-nome" className={label}>
+                Seu nome
+              </label>
+              <div className="relative">
+                <User className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-neutral-500" aria-hidden />
+                <input
+                  id="ag-nome"
+                  className={`${input} pl-12`}
+                  value={nome}
+                  onChange={(e) => setNome(e.target.value)}
+                  autoComplete="name"
+                  placeholder="Nome e sobrenome"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <dl className={`${card} divide-y divide-white/5`}>
             <Linha icone={<CalendarDays className="size-5" aria-hidden />} termo="Data">
@@ -473,6 +503,11 @@ export function AgendarFlow() {
             <Linha icone={<Scissors className="size-5" aria-hidden />} termo="Serviços">
               {descreverServicos(servicos, catalogo)}
             </Linha>
+            {logado && (
+              <Linha icone={<User className="size-5" aria-hidden />} termo="Nome">
+                {nome}
+              </Linha>
+            )}
             <Linha icone={<Phone className="size-5" aria-hidden />} termo="WhatsApp">
               {formatarWhatsapp(telefone)}
             </Linha>
@@ -491,13 +526,31 @@ export function AgendarFlow() {
           </dl>
           {limiteSemanal && <AvisoLimiteSemanal />}
           {pagaPix ? (
-            <p className="flex items-start gap-2 rounded-xl border border-cout-gold/30 bg-cout-gold/5 p-3 text-sm text-neutral-300">
-              <Clock className="mt-0.5 size-4 shrink-0 text-cout-gold" aria-hidden />
-              <span>
-                Na próxima tela você paga com Pix. O horário fica reservado por {reservaMin} minutos e é confirmado
-                assim que o pagamento for conferido.
-              </span>
-            </p>
+            <>
+              <fieldset>
+                <legend className={label}>Como você vai pagar?</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  <OpcaoPagamento ativo={forma === 'PIX'} onClick={() => setForma('PIX')} icone={<QrCode className="size-5" aria-hidden />}>
+                    Pix agora
+                  </OpcaoPagamento>
+                  <OpcaoPagamento
+                    ativo={forma === 'DINHEIRO'}
+                    onClick={() => setForma('DINHEIRO')}
+                    icone={<Banknote className="size-5" aria-hidden />}
+                  >
+                    Dinheiro na barbearia
+                  </OpcaoPagamento>
+                </div>
+              </fieldset>
+              <p className="flex items-start gap-2 rounded-xl border border-cout-gold/30 bg-cout-gold/5 p-3 text-sm text-neutral-300">
+                <Clock className="mt-0.5 size-4 shrink-0 text-cout-gold" aria-hidden />
+                <span>
+                  {forma === 'PIX'
+                    ? `Na próxima tela você paga com Pix. O horário fica reservado por ${reservaMin} minutos e é confirmado assim que o pagamento for conferido.`
+                    : 'Você paga na barbearia. O horário fica reservado e o barbeiro confirma pelo WhatsApp.'}
+                </span>
+              </p>
+            </>
           ) : (
             <p className="text-xs text-neutral-500">Coberto pelo plano — não há nada a pagar.</p>
           )}
@@ -527,7 +580,9 @@ export function AgendarFlow() {
             ) : passo === 4 ? (
               <>
                 <CalendarCheck className="hidden size-5 min-[400px]:block" aria-hidden />
-                <span className="text-center leading-tight">{pagaPix ? 'Reservar e pagar com Pix' : 'Confirmar agendamento'}</span>
+                <span className="text-center leading-tight">
+                  {!pagaPix ? 'Confirmar agendamento' : forma === 'PIX' ? 'Reservar e pagar com Pix' : 'Pedir horário'}
+                </span>
               </>
             ) : (
               'Continuar'
@@ -536,6 +591,33 @@ export function AgendarFlow() {
         </div>
       </div>
     </div>
+  );
+}
+
+function OpcaoPagamento({
+  ativo,
+  onClick,
+  icone,
+  children,
+}: {
+  ativo: boolean;
+  onClick: () => void;
+  icone: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={ativo}
+      onClick={onClick}
+      className={`flex min-h-14 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition ${
+        ativo ? 'border-cout-gold bg-cout-gold/10 text-cout-gold' : 'border-white/10 text-neutral-300 hover:bg-white/5'
+      }`}
+    >
+      {icone}
+      <span className="text-left leading-tight">{children}</span>
+    </button>
   );
 }
 
@@ -681,6 +763,60 @@ function Sucesso({
       <p className="mt-4 text-xs text-neutral-500">
         Precisa remarcar ou cancelar? Fale com a gente pelo WhatsApp.
       </p>
+    </div>
+  );
+}
+
+/** Avulso em dinheiro: horário reservado até o barbeiro confirmar. */
+function AguardandoConfirmacao({
+  ag,
+  catalogo,
+  whatsappOficial,
+  nomeBarbearia,
+}: {
+  ag: Agendamento;
+  catalogo: ServicoAvulso[];
+  whatsappOficial?: string;
+  nomeBarbearia: string;
+}) {
+  const mensagem =
+    `Olá! Pedi um horário pelo site da ${nomeBarbearia} e vou pagar em dinheiro.\n` +
+    `Nome: ${ag.nome}\n` +
+    `Data: ${formatarDataExtenso(ag.data)}\n` +
+    `Horário: ${ag.hora}\n` +
+    `Serviços: ${descreverServicos(ag.servicos, catalogo)}\n` +
+    `Valor: ${formatarBRL(ag.valorCentavos)}`;
+  return (
+    <div className="mx-auto w-full max-w-md text-center">
+      <div className="mx-auto flex size-20 items-center justify-center rounded-full bg-amber-500/15 text-amber-300">
+        <Clock className="size-10" aria-hidden />
+      </div>
+      <h1 className="mt-5 text-2xl font-bold">Pedido enviado!</h1>
+      <p className="mt-2 text-neutral-400">
+        Seu horário está reservado. O barbeiro vai confirmar, e o pagamento de {formatarBRL(ag.valorCentavos)} é na
+        barbearia.
+      </p>
+
+      <div className={`${card} mt-6 p-5 text-left`}>
+        <p className="font-semibold text-neutral-100 first-letter:uppercase">{formatarDataExtenso(ag.data)}</p>
+        <p className="text-3xl font-extrabold text-cout-gold tabular-nums">{ag.hora}</p>
+        <p className="mt-2 text-sm break-words text-neutral-300">{descreverServicos(ag.servicos, catalogo)}</p>
+        <p className="mt-1 text-sm text-neutral-400">{formatarBRL(ag.valorCentavos)} · dinheiro</p>
+      </div>
+
+      <div className="mt-6 space-y-3">
+        <a
+          href={linkWhatsappBarbearia(mensagem, whatsappOficial)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`${btnPrimary} px-3 text-center leading-tight`}
+        >
+          <MessageCircle className="size-5" aria-hidden /> Avisar o barbeiro no WhatsApp
+        </a>
+        <Link href="/" className={btnSecondary}>
+          Voltar ao início
+        </Link>
+      </div>
     </div>
   );
 }

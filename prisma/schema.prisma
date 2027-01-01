@@ -184,6 +184,8 @@ model Agendamento {
   expiraEm              DateTime?         @db.Timestamptz(3)
   /// Quando o barbeiro confirmou o Pix.
   pagamentoConfirmadoEm DateTime?         @db.Timestamptz(3)
+  /// "PIX" ou "DINHEIRO" (pago na barbearia; o barbeiro confirma o horário).
+  formaPagamento        String            @default("PIX")
   criadoEm              DateTime          @default(now()) @db.Timestamptz(3)
 
   @@index([data, status])
@@ -201,4 +203,19 @@ model HorarioExtra {
 
   @@unique([data, horario])
   @@index([data])
+}
+
+/// Cliente VIP: cadastrado pelo barbeiro no /admin, entra no site com o código.
+model ClienteVip {
+  id         String   @id @default(cuid())
+  nome       String
+  /// Normalizado: apenas dígitos, com DDI 55.
+  whatsapp   String
+  /// Código de acesso, único (ex.: "VIP-7K3QX2").
+  codigo     String   @unique
+  ativo      Boolean  @default(true)
+  observacao String?
+  criadoEm   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([whatsapp])
 }

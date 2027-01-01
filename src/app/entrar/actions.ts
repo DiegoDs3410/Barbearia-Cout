@@ -4,10 +4,20 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { zNome, zWhatsapp } from '@/app/actions/comum';
 import { normalizarWhatsapp } from '@/lib/phone';
-import { COOKIE_CLIENTE, SESSAO_CLIENTE_SEGUNDOS, criarTokenCliente, lerTokenCliente, type SessaoCliente } from '@/lib/sessao-cliente';
+import { COOKIE_CLIENTE, SESSAO_CLIENTE_SEGUNDOS, criarTokenCliente, type SessaoCliente } from '@/lib/sessao-cliente';
+import { lerSessaoCliente } from '@/lib/sessao-cliente-servidor';
+import { entrarComCodigoVip, vipAtivo } from '@/services/vip';
 
 export interface EstadoEntrar {
   erro?: string;
+}
+
+/** Quem está logado, como os componentes enxergam. */
+export interface ClienteLogado {
+  nome: string;
+  whatsapp: string;
+  /** true só se entrou com código VIP e o cadastro continua ativo. */
+  vip: boolean;
 }
 
 /** Só aceita caminhos internos (evita redirecionar para outro site). */
@@ -17,20 +27,42 @@ function destinoSeguro(volta: FormDataEntryValue | null): string {
   return volta.slice(0, 500);
 }
 
-export async function entrarCliente(_anterior: EstadoEntrar, formData: FormData): Promise<EstadoEntrar> {
-  const nome = zNome.safeParse(formData.get('nome'));
-  if (!nome.success) return { erro: nome.error.issues[0]?.message ?? 'Informe o nome' };
-  const whatsapp = zWhatsapp.safeParse(formData.get('whatsapp'));
-  if (!whatsapp.success) return { erro: whatsapp.error.issues[0]?.message ?? 'Informe um WhatsApp válido' };
-
-  const token = await criarTokenCliente({ nome: nome.data.replace(/\s+/g, ' '), whatsapp: normalizarWhatsapp(whatsapp.data) });
-  (await cookies()).set(COOKIE_CLIENTE, token, {
+async function gravarSessao(sessao: SessaoCliente): Promise<void> {
+  (await cookies()).set(COOKIE_CLIENTE, await criarTokenCliente(sessao), {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: SESSAO_CLIENTE_SEGUNDOS,
   });
+}
+
+export async function entrarCliente(_anterior: EstadoEntrar, formData: FormData): Promise<EstadoEntrar> {
+  const nome = zNome.safeParse(formData.get('nome') ?? '');
+  if (!nome.success) return { erro: nome.error.issues[0]?.message ?? 'Informe o nome' };
+  const whatsapp = zWhatsapp.safeParse(formData.get('whatsapp') ?? '');
+  if (!whatsapp.success) return { erro: whatsapp.error.issues[0]?.message ?? 'Informe um WhatsApp válido' };
+
+  await gravarSessao({ nome: nome.data.replace(/\s+/g, ' '), whatsapp: normalizarWhatsapp(whatsapp.data) });
+  redirect(destinoSeguro(formData.get('volta')));
+}
+
+/** "Já sou cliente VIP": entra só com o código que o barbeiro passou. */
+export async function entrarClienteVip(_anterior: EstadoEntrar, formData: FormData): Promise<EstadoEntrar> {
+  const codigo = formData.get('codigo');
+  if (typeof codigo !== 'string' || codigo.trim().length === 0) return { erro: 'Digite seu código VIP.' };
+  let vip = null;
+  try {
+    vip = codigo.length <= 40 ? await entrarComCodigoVip(codigo) : null;
+  } catch {
+    return { erro: 'Não foi possível conferir o código agora. Tente de novo.' };
+  }
+  if (!vip) {
+    // Pequeno atraso contra tentativa e erro.
+    await new Promise((r) => setTimeout(r, 800));
+    return { erro: 'Código VIP não encontrado. Confira com o barbeiro.' };
+  }
+  await gravarSessao({ nome: vip.nome, whatsapp: vip.whatsapp, vipId: vip.id });
   redirect(destinoSeguro(formData.get('volta')));
 }
 
@@ -39,7 +71,17 @@ export async function sairCliente(): Promise<void> {
   redirect('/entrar');
 }
 
-/** Nome e WhatsApp de quem está logado (para preencher os formulários). */
-export async function sessaoClienteAction(): Promise<SessaoCliente | null> {
-  return lerTokenCliente((await cookies()).get(COOKIE_CLIENTE)?.value);
+/** Nome, WhatsApp e se é VIP (para os formulários e selos). */
+export async function sessaoClienteAction(): Promise<ClienteLogado | null> {
+  const s = await lerSessaoCliente();
+  if (!s) return null;
+  let vip = false;
+  if (s.vipId) {
+    try {
+      vip = await vipAtivo(s.vipId);
+    } catch {
+      vip = false;
+    }
+  }
+  return { nome: s.nome, whatsapp: s.whatsapp, vip };
 }
