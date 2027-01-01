@@ -125,7 +125,7 @@ function AguardandoPagamento({
   return (
     <section aria-labelledby="pix-pendentes" className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3">
       <h2 id="pix-pendentes" className="mb-3 flex items-center gap-2 px-1 text-lg font-bold text-amber-200">
-        <Clock className="size-5" aria-hidden /> Aguardando pagamento ({lista.length})
+        <Clock className="size-5" aria-hidden /> Aguardando confirmação ({lista.length})
       </h2>
       <ul className="space-y-3">
         {lista.map((a) => (
@@ -141,6 +141,7 @@ function AguardandoPagamento({
 function CartaoPagamento({ ag, info, onEditar }: { ag: Agendamento; info: InfoDia; onEditar: () => void }) {
   const { executar, ocupado } = usePainel();
   const restam = minutosAte(ag.expiraEm);
+  const dinheiro = ag.formaPagamento === 'DINHEIRO';
   const primeiro = ag.nome.split(' ')[0];
   const quando = formatarData(ag.data, { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
 
@@ -155,26 +156,40 @@ function CartaoPagamento({ ag, info, onEditar }: { ag: Agendamento; info: InfoDi
           <p className="text-xs break-words text-neutral-400">{descreverServicos(ag.servicos, info.catalogo)}</p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <span className="text-lg font-bold text-cout-gold">{formatarBRL(ag.valorCentavos)}</span>
-            <Etiqueta className="bg-amber-500/15 text-amber-300">
-              <Clock className="size-3" aria-hidden />
-              {restam === null ? 'sem prazo' : restam > 0 ? `reservado por ${restam} min` : 'prazo vencendo'}
+            <Etiqueta className={dinheiro ? 'bg-emerald-500/15 text-emerald-300' : 'bg-sky-500/15 text-sky-300'}>
+              {dinheiro ? 'Dinheiro na barbearia' : 'Pix'}
             </Etiqueta>
+            {!dinheiro && (
+              <Etiqueta className="bg-amber-500/15 text-amber-300">
+                <Clock className="size-3" aria-hidden />
+                {restam === null ? 'sem prazo' : restam > 0 ? `reservado por ${restam} min` : 'prazo vencendo'}
+              </Etiqueta>
+            )}
           </div>
         </div>
         <BotaoWhatsapp
           numero={ag.whatsapp}
           compacto
           rotulo={`WhatsApp de ${ag.nome}`}
-          mensagem={`Olá ${primeiro}! Recebemos seu pedido de horário (${quando} às ${ag.hora}). Assim que o Pix de ${formatarBRL(ag.valorCentavos)} for confirmado, seu horário fica garantido.`}
+          mensagem={
+            dinheiro
+              ? `Olá ${primeiro}! Seu horário (${quando} às ${ag.hora}) está confirmado. O pagamento de ${formatarBRL(ag.valorCentavos)} é na barbearia.`
+              : `Olá ${primeiro}! Recebemos seu pedido de horário (${quando} às ${ag.hora}). Assim que o Pix de ${formatarBRL(ag.valorCentavos)} for confirmado, seu horário fica garantido.`
+          }
         />
       </div>
       <button
         type="button"
         disabled={ocupado}
-        onClick={() => executar(() => confirmarPagamentoAction(ag.id), `Pagamento confirmado — ${primeiro} às ${ag.hora}`)}
+        onClick={() =>
+          executar(
+            () => confirmarPagamentoAction(ag.id),
+            dinheiro ? `Agendamento confirmado — ${primeiro} às ${ag.hora}` : `Pagamento confirmado — ${primeiro} às ${ag.hora}`,
+          )
+        }
         className={`${btnPrimary} mt-3`}
       >
-        <BadgeCheck className="size-5" aria-hidden /> Confirmar Pagamento
+        <BadgeCheck className="size-5" aria-hidden /> {dinheiro ? 'Confirmar agendamento' : 'Confirmar Pagamento'}
       </button>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <button

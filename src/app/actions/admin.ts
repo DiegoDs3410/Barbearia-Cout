@@ -32,11 +32,13 @@ import {
 } from '@/services/agenda';
 import { TAG_CONFIGURACOES } from '@/services/marca';
 import * as db from '@/services/storage';
+import { criarClienteVip, definirVipAtivo, listarClientesVip, removerClienteVip, trocarCodigoVip } from '@/services/vip';
 import type {
   Agendamento,
   Assinatura,
   Bloqueio,
   ClienteFixo,
+  ClienteVip,
   Configuracoes,
   FixoExcecao,
   HorarioExtra,
@@ -351,6 +353,32 @@ export async function removerClienteFixoAction(id: string): Promise<Resultado<vo
 
 export async function removerExcecaoFixoAction(id: string): Promise<Resultado<void>> {
   return executarAdmin(zId, id, db.removerExcecaoFixo);
+}
+
+/* ------------------------------ Clientes VIP ------------------------------ */
+
+export async function listarVipsAction(): Promise<Resultado<ClienteVip[]>> {
+  return executarAdmin(semEntrada, undefined, listarClientesVip);
+}
+
+export async function criarVipAction(entrada: unknown): Promise<Resultado<ClienteVip>> {
+  return executarAdmin(
+    z.object({ nome: zNome, whatsapp: zWhatsapp, observacao: z.string().max(200).optional() }),
+    entrada,
+    criarClienteVip,
+  );
+}
+
+export async function definirVipAtivoAction(entrada: unknown): Promise<Resultado<ClienteVip>> {
+  return executarAdmin(z.object({ id: zId, ativo: z.boolean() }), entrada, ({ id, ativo }) => definirVipAtivo(id, ativo));
+}
+
+export async function trocarCodigoVipAction(id: string): Promise<Resultado<ClienteVip>> {
+  return executarAdmin(zId, id, trocarCodigoVip);
+}
+
+export async function removerVipAction(id: string): Promise<Resultado<void>> {
+  return executarAdmin(zId, id, removerClienteVip);
 }
 
 /* ------------------------------ Planos / assinaturas ------------------------------ */

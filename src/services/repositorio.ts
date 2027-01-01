@@ -16,6 +16,7 @@ import type {
   Assinatura,
   Bloqueio,
   ClienteFixo,
+  ClienteVip,
   Configuracoes,
   FixoExcecao,
   HorarioExtra,
@@ -47,6 +48,7 @@ export interface FiltroAssinaturas {
 export type NovoAgendamento = Omit<Agendamento, 'id' | 'criadoEm'>;
 export type NovaAssinatura = Omit<Assinatura, 'id' | 'criadoEm'>;
 export type NovoClienteFixo = Omit<ClienteFixo, 'id' | 'criadoEm'>;
+export type NovoClienteVip = Omit<ClienteVip, 'id' | 'criadoEm'>;
 export type NovoBloqueio = Omit<Bloqueio, 'id' | 'criadoEm'>;
 
 /** O que a validação recebe, relido DENTRO da trava (transação). */
@@ -106,6 +108,16 @@ export interface Repositorio {
   /** Idempotente: devolve a existente se já houver liberação para o fixo na data. */
   inserirExcecaoFixo(clienteFixoId: string, data: string): Promise<FixoExcecao>;
   removerExcecaoFixo(id: string): Promise<void>;
+
+  /* Clientes VIP */
+  listarClientesVip(): Promise<ClienteVip[]>;
+  getClienteVip(id: string): Promise<ClienteVip | null>;
+  /** Busca exata pelo código (já normalizado em maiúsculas). */
+  getClienteVipPorCodigo(codigo: string): Promise<ClienteVip | null>;
+  /** Lança se o código já existir. */
+  inserirClienteVip(dados: NovoClienteVip): Promise<ClienteVip>;
+  atualizarClienteVip(id: string, parcial: Partial<NovoClienteVip>): Promise<ClienteVip>;
+  removerClienteVip(id: string): Promise<void>;
 
   /* Bloqueios */
   listarBloqueios(periodo?: Periodo): Promise<Bloqueio[]>;

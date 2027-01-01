@@ -5,6 +5,7 @@
  * aqui: o navegador nunca decide preço, crédito ou disponibilidade.
  */
 import { z } from 'zod';
+import { lerSessaoCliente } from '@/lib/sessao-cliente-servidor';
 import type { Turno } from '@/lib/config';
 import {
   agendar,
@@ -106,7 +107,14 @@ export async function disponibilidadeAction(entrada: { servicos: string[]; dias:
  * servidor). Avulso volta com o Pix e fica aguardando a confirmação do barbeiro.
  */
 export async function agendarAction(entrada: unknown): Promise<Resultado<ReservaAgendamento>> {
-  return executarAction(zDadosAgendamento, entrada, (dados) => agendar(dados));
+  return executarAction(zDadosAgendamento, await comDadosDoLogin(entrada), (dados) => agendar(dados));
+}
+
+/** Com login, nome e WhatsApp vêm da sessão (o navegador não escolhe em nome de quem agenda). */
+async function comDadosDoLogin(entrada: unknown): Promise<unknown> {
+  const sessao = await lerSessaoCliente();
+  if (!sessao || typeof entrada !== 'object' || entrada === null) return entrada;
+  return { ...entrada, nome: sessao.nome, whatsapp: sessao.whatsapp };
 }
 
 export interface ContratacaoPublica {
@@ -124,7 +132,7 @@ export async function contratarPlanoAction(entrada: {
 }): Promise<Resultado<ContratacaoPublica>> {
   return executarAction(
     z.object({ nome: zNome, whatsapp: zWhatsapp, planoId: zPlanoId }),
-    entrada,
+    await comDadosDoLogin(entrada),
     async (dados) => {
       const r = await contratarPlano(dados);
       return {

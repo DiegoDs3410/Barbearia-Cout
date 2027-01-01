@@ -6,7 +6,7 @@ Next.js (App Router) + TypeScript + Tailwind + Prisma 7/PostgreSQL (Neon). Regra
 ## Rodar localmente
 
 ```bash
-cp .env.example .env      # preencha DATABASE_URL e ADMIN_PASSWORD
+cp .env.example .env      # preencha DATABASE_URL e ADMIN_PASSWORD (sem ela o /admin fica trancado)
 npm install
 npm run dev               # http://localhost:3000  ·  painel em /admin
 npm test                  # testes unitários (sem banco)
@@ -25,11 +25,16 @@ npm run build
 - **Notificação**: toda confirmação de pagamento chama `src/services/notificacao.ts` (WhatsApp Cloud API,
   webhook ou só log — ver `.env.example`).
 
+- **Login do cliente**: todo o site (menos `/admin`) pede nome + WhatsApp em `/entrar`. Cliente VIP toca em
+  "Já sou cliente VIP" e entra só com o código que o barbeiro gerou na aba VIPs.
+- **Dinheiro**: no agendamento avulso o cliente escolhe Pix ou dinheiro. Dinheiro fica `PENDENTE_PAGAMENTO` sem
+  prazo até o barbeiro tocar em **Confirmar agendamento** (ou Recusar).
+
 ## Painel /admin (abas)
 
-Agenda (pagamentos pendentes, encaixe, editar/excluir) · Horários (bloqueios e horários extras por data) ·
+Agenda (Pix e dinheiro aguardando confirmação, encaixe, editar/excluir) · Horários (bloqueios e horários extras por data) ·
 Fixos · Planos (assinantes, ajuste de créditos, criar/editar planos) · Ajustes (nome, WhatsApp, Pix, prazo do
-Pix, grade semanal, almoço, intervalo, turnos, serviços).
+Pix, grade semanal, almoço, intervalo, turnos, serviços) · VIPs (cadastro e código de acesso).
 
 ## Banco de dados
 

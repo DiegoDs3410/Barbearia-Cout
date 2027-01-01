@@ -7,6 +7,7 @@ import type {
   Assinatura,
   Bloqueio,
   ClienteFixo,
+  ClienteVip,
   Configuracoes,
   FixoExcecao,
   HorarioExtra,
@@ -29,6 +30,7 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
   const planos: Plano[] = clone(inicial?.planos ?? []);
   let assinaturas: Assinatura[] = [];
   let fixos: ClienteFixo[] = [];
+  let vips: ClienteVip[] = [];
   let excecoes: FixoExcecao[] = [];
   let bloqueios: Bloqueio[] = [];
   let agendamentos: Agendamento[] = [];
@@ -126,6 +128,34 @@ export function criarRepositorioMemoria(inicial?: { planos?: Plano[]; servicos?:
           a.creditosRestantes = 0;
         }
       }
+    },
+
+    async listarClientesVip() {
+      return clone(vips).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    },
+    async getClienteVip(alvo) {
+      const v = vips.find((x) => x.id === alvo);
+      return v ? clone(v) : null;
+    },
+    async getClienteVipPorCodigo(codigo) {
+      const v = vips.find((x) => x.codigo === codigo);
+      return v ? clone(v) : null;
+    },
+    async inserirClienteVip(dados) {
+      if (vips.some((v) => v.codigo === dados.codigo)) throw new Error('Código VIP já existe');
+      const novo: ClienteVip = { ...clone(dados), id: id(), criadoEm: agoraISO() };
+      vips.push(novo);
+      return clone(novo);
+    },
+    async atualizarClienteVip(alvo, parcial) {
+      const v = vips.find((x) => x.id === alvo);
+      if (!v) throw new Error('Cliente VIP não encontrado');
+      if (parcial.codigo && vips.some((x) => x.id !== alvo && x.codigo === parcial.codigo)) throw new Error('Código VIP já existe');
+      Object.assign(v, clone(parcial));
+      return clone(v);
+    },
+    async removerClienteVip(alvo) {
+      vips = vips.filter((v) => v.id !== alvo);
     },
 
     async listarClientesFixos() {

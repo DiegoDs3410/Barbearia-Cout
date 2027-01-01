@@ -29,6 +29,7 @@ import type {
   ClienteFixo,
   PlanoId,
   ServicoBase,
+  FormaPagamento,
   StatusAgendamento,
 } from '@/types/models';
 import { gerarPayloadPix } from '@/utils/pix';
@@ -202,6 +203,8 @@ export interface DadosAgendamento {
   nome: string;
   whatsapp: string;
   servicos: ServicoBase[];
+  /** Só vale para avulso com valor > 0. Padrão: Pix. */
+  formaPagamento?: FormaPagamento;
 }
 
 /** Pix do agendamento avulso aguardando pagamento. */
@@ -220,14 +223,19 @@ export interface ReservaAgendamento {
 }
 
 /**
- * Agendamento público. Valor > 0 → PENDENTE_PAGAMENTO: o horário fica reservado
- * por `reservaPagamentoMin` e só é confirmado quando o barbeiro confirmar o Pix.
+ * Agendamento público. Valor > 0 → PENDENTE_PAGAMENTO:
+ *  - Pix: o horário fica reservado por `reservaPagamentoMin` e só é confirmado
+ *    quando o barbeiro confirmar o Pix;
+ *  - Dinheiro: o horário fica reservado (sem prazo) até o barbeiro confirmar ou
+ *    recusar no /admin; o cliente paga na barbearia.
  * Valor 0 (100% coberto pelo plano) → AGENDADO direto.
  */
 export async function agendar(dados: DadosAgendamento, agora: Date = new Date()): Promise<ReservaAgendamento> {
   const config = await db.getConfiguracoes();
   const agendamento = await gravarAgendamento(dados, { agora, reservaMin: config.reservaPagamentoMin });
-  if (agendamento.status !== 'PENDENTE_PAGAMENTO') return { agendamento, pagamento: null };
+  if (agendamento.status !== 'PENDENTE_PAGAMENTO' || agendamento.formaPagamento === 'DINHEIRO') {
+    return { agendamento, pagamento: null };
+  }
   return { agendamento, pagamento: await gerarPagamentoAgendamento(agendamento) };
 }
 
@@ -281,7 +289,9 @@ async function gravarAgendamento(
   const indisponivel = () => new Error('Este horário não está mais disponível. Escolha outro.');
   if (!slotDisponivel(dados.data, dados.hora, agenda, duracao)) throw indisponivel();
 
-  const aguardaPix = opcoes.reservaMin !== undefined && preco.valorCentavos > 0;
+  const aguardaConfirmacao = opcoes.reservaMin !== undefined && preco.valorCentavos > 0;
+  const emDinheiro = aguardaConfirmacao && dados.formaPagamento === 'DINHEIRO';
+  const aguardaPix = aguardaConfirmacao && !emDinheiro;
   const novo: NovoAgendamento = {
     data: dados.data,
     hora: dados.hora,
@@ -291,8 +301,9 @@ async function gravarAgendamento(
     servicos,
     valorCentavos: preco.valorCentavos,
     assinaturaId: preco.assinaturaId,
-    status: aguardaPix ? 'PENDENTE_PAGAMENTO' : 'AGENDADO',
+    status: aguardaConfirmacao ? 'PENDENTE_PAGAMENTO' : 'AGENDADO',
     creditoConsumido: false,
+    formaPagamento: emDinheiro ? 'DINHEIRO' : 'PIX',
     ...(aguardaPix ? { expiraEm: new Date(Date.now() + opcoes.reservaMin! * MIN_MS).toISOString() } : {}),
   };
 
@@ -548,7 +559,7 @@ export async function editarAgendamento(id: string, edicao: EdicaoAgendamento): 
           status: statusGravado,
           ...(saiDeConcluido ? { creditoConsumido: false } : {}),
           expiraEm:
-            statusGravado === 'PENDENTE_PAGAMENTO'
+            statusGravado === 'PENDENTE_PAGAMENTO' && lido.formaPagamento !== 'DINHEIRO'
               ? (lido.expiraEm ?? new Date(agoraReal.getTime() + config.reservaPagamentoMin * MIN_MS).toISOString())
               : undefined,
         },

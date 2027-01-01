@@ -22,12 +22,15 @@ export const zWhatsapp = z
   .max(30)
   .refine((v) => whatsappValido(v), 'Informe um WhatsApp válido com DDD');
 
+export const zFormaPagamento = z.enum(['PIX', 'DINHEIRO']);
+
 export const zDadosAgendamento = z.object({
   data: zData,
   hora: zHora,
   nome: zNome,
   whatsapp: zWhatsapp,
   servicos: zServicos,
+  formaPagamento: zFormaPagamento.optional(),
 });
 
 /** Executa `fn` com o input validado e transforma qualquer erro em { ok: false }. */

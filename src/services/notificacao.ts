@@ -111,8 +111,9 @@ function notificador(): Notificador {
 export function textoDoEvento(evento: EventoPagamento, nomeBarbearia: string): string {
   if (evento.tipo === 'PAGAMENTO_AGENDAMENTO_CONFIRMADO') {
     const a = evento.agendamento;
+    const titulo = a.formaPagamento === 'DINHEIRO' ? 'Agendamento confirmado (paga em dinheiro)' : 'Pagamento confirmado';
     return (
-      `✅ Pagamento confirmado — ${nomeBarbearia}\n` +
+      `✅ ${titulo} — ${nomeBarbearia}\n` +
       `Cliente: ${a.nome} (${formatarWhatsapp(a.whatsapp)})\n` +
       `Horário: ${formatarDataExtenso(a.data)} às ${a.hora}\n` +
       `Serviços: ${descreverServicos(a.servicos, evento.catalogo)}\n` +
