@@ -24,6 +24,7 @@ import {
   type Cotacao,
 } from '@/app/actions/publico';
 import { AssinanteBadge } from '@/components/agenda/AssinanteBadge';
+import { usePreencherCliente } from '@/components/cliente/usePreencherCliente';
 import { DayPicker, type DiaOpcao } from '@/components/agenda/DayPicker';
 import { SlotGrid } from '@/components/agenda/SlotGrid';
 import { PixPagamento } from '@/components/pix/PixPagamento';
@@ -80,6 +81,7 @@ export function AgendarFlow() {
   } | null>(null);
   /** Muda para forçar nova leitura dos horários (ex.: horário tomado por outra pessoa). */
   const [rodada, setRodada] = useState(0);
+  usePreencherCliente(setNome, setTelefone);
 
   const telefoneOk = whatsappValido(telefone);
   const chaveServicos = servicos.join('+');

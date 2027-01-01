@@ -2,6 +2,7 @@
 
 import { AlertCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { usePreencherCliente } from '@/components/cliente/usePreencherCliente';
 import { PixPagamento } from '@/components/pix/PixPagamento';
 import { Sheet } from '@/components/ui/Sheet';
 import { btnPrimary, input, label } from '@/components/ui/styles';
@@ -28,6 +29,7 @@ function Conteudo({ plano, onClose }: { plano: Plano; onClose: () => void }) {
   const [erro, setErro] = useState<string | null>(null);
   const [resultado, setResultado] = useState<ContratacaoPublica | null>(null);
   const [enviando, setEnviando] = useState(false);
+  usePreencherCliente(setNome, setTelefone);
 
   async function enviar(e: FormEvent) {
     e.preventDefault();

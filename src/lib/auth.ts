@@ -1,6 +1,6 @@
 /**
  * Autenticação simples do /admin (CLAUDE.md §5) — SOMENTE SERVIDOR.
- * A senha (ADMIN_PASSWORD, padrão '1234' em dev) nunca vai para o navegador:
+ * A senha (ADMIN_PASSWORD, sem valor padrão) nunca vai para o navegador:
  * o cookie httpOnly guarda apenas um HMAC derivado dela.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -22,11 +22,17 @@ export function comparaSeguro(a: string, b: string): boolean {
   return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
+/** Sem ADMIN_PASSWORD definida (ou curta demais), ninguém entra no /admin. */
+export function adminConfigurado(): boolean {
+  return getAdminPassword().length >= 4;
+}
+
 export function senhaAdminCorreta(senha: string): boolean {
-  return comparaSeguro(senha, getAdminPassword());
+  return adminConfigurado() && comparaSeguro(senha, getAdminPassword());
 }
 
 export async function adminAutenticado(): Promise<boolean> {
+  if (!adminConfigurado()) return false;
   const valor = (await cookies()).get(COOKIE_ADMIN)?.value;
   return !!valor && comparaSeguro(valor, tokenSessaoAdmin());
 }

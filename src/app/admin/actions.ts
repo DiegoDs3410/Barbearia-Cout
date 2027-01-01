@@ -2,7 +2,7 @@
 
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { COOKIE_ADMIN, SESSAO_ADMIN_SEGUNDOS, senhaAdminCorreta, tokenSessaoAdmin } from '@/lib/auth';
+import { COOKIE_ADMIN, SESSAO_ADMIN_SEGUNDOS, adminConfigurado, senhaAdminCorreta, tokenSessaoAdmin } from '@/lib/auth';
 
 export interface EstadoLogin {
   erro?: string;
@@ -10,6 +10,7 @@ export interface EstadoLogin {
 
 export async function entrarAdmin(_anterior: EstadoLogin, formData: FormData): Promise<EstadoLogin> {
   const senha = formData.get('senha');
+  if (!adminConfigurado()) return { erro: 'Painel sem senha configurada (defina ADMIN_PASSWORD na hospedagem).' };
   if (typeof senha !== 'string' || senha.length === 0) return { erro: 'Digite a senha.' };
   if (senha.length > 200 || !senhaAdminCorreta(senha)) {
     // Pequeno atraso contra tentativa e erro.

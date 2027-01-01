@@ -6,7 +6,7 @@ Next.js (App Router) + TypeScript + Tailwind + Prisma 7/PostgreSQL (Neon). Regra
 ## Rodar localmente
 
 ```bash
-cp .env.example .env      # preencha DATABASE_URL e ADMIN_PASSWORD
+cp .env.example .env      # preencha DATABASE_URL e ADMIN_PASSWORD (sem ela o /admin fica trancado)
 npm install
 npm run dev               # http://localhost:3000  ·  painel em /admin
 npm test                  # testes unitários (sem banco)

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { sairCliente } from '@/app/entrar/actions';
 import { BARBEARIA } from '@/lib/config';
 import { nomeBarbeariaCache } from '@/services/marca';
 import { WhatsappBarbeariaLink } from './WhatsappBarbeariaLink';
@@ -15,7 +16,12 @@ export async function SiteFooter() {
       >
         Fale conosco no WhatsApp
       </WhatsappBarbeariaLink>
-      <div className="mt-4">
+      <form action={sairCliente} className="mt-2">
+        <button type="submit" className="inline-flex min-h-11 items-center text-xs text-neutral-500 hover:text-neutral-300">
+          Sair (trocar nome ou WhatsApp)
+        </button>
+      </form>
+      <div className="mt-2">
         <Link href="/admin" className="inline-flex min-h-11 items-center text-xs text-neutral-600 hover:text-neutral-400">
           Área do barbeiro
         </Link>

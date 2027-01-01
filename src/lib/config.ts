@@ -57,13 +57,12 @@ export const LIMITE_USOS_PLANO_SEMANA = 1;
 /** Minutos que um agendamento avulso segura o horário aguardando o Pix (padrão). */
 export const RESERVA_PAGAMENTO_PADRAO_MIN = 30;
 
-/** Senha padrão do /admin quando ADMIN_PASSWORD não está definida. */
-export const ADMIN_PASSWORD_PADRAO = '1234';
-
 /**
- * Senha do admin. Use APENAS no servidor (Server Actions / Route Handlers):
- * variáveis sem prefixo NEXT_PUBLIC_ não existem no navegador.
+ * Senha do admin (variável ADMIN_PASSWORD). Use APENAS no servidor
+ * (Server Actions / Route Handlers): variáveis sem prefixo NEXT_PUBLIC_ não
+ * existem no navegador. Sem a variável não há senha padrão: o /admin fica
+ * trancado até ADMIN_PASSWORD ser definida.
  */
 export function getAdminPassword(): string {
-  return process.env.ADMIN_PASSWORD || ADMIN_PASSWORD_PADRAO;
+  return process.env.ADMIN_PASSWORD ?? '';
 }
